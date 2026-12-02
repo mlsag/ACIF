@@ -246,7 +246,7 @@ tasks:
       - "A contagem bate com a base"
       - "Filtro vazio seleciona todos os alunos ativos"
       - "Exclui inativos e alunos sem contato válido"
-    status: in_progress
+    status: review
     branch: task/T13-destinatarios
     pr: null
     concluida_em: null

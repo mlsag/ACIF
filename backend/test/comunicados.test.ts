@@ -299,6 +299,9 @@ describe('API de comunicados (T12)', () => {
       ['campo de filtro desconhecido', { filtro_destinatarios: { email: ['x'] } }],
       ['valor de filtro vazio', { filtro_destinatarios: { turma: [' '] } }],
       ['caractere de controle no filtro', { filtro_destinatarios: { turma: ['a\0b'] } }],
+      ['surrogate solto no filtro', { filtro_destinatarios: { turma: ['\ud800'] } }],
+      ['prazo com NUL', { variaveis: { prazo: 'a\0b' } }],
+      ['prazo com surrogate solto', { variaveis: { prazo: '\ud800' } }],
       ['curso fora da lista', { filtro_destinatarios: { curso: ['Curso Inexistente'] } }],
       ['período fora da lista', { filtro_destinatarios: { periodo: ['Noite'] } }],
       [

@@ -27,12 +27,13 @@ const lista = <T extends z.ZodType>(valor: T) => z.array(valor).max(MAX_VALORES_
 
 /**
  * Filtro por turma: campos combinados com E; valores dentro de um campo combinados com OU. Só
- * valores das listas únicas; `turma` é livre, sem caracteres de controle (um `\0` daria erro no banco).
+ * valores das listas únicas; `turma` é livre, sem caracteres de controle nem surrogates soltos, que o
+ * jsonb recusa com erro.
  */
 export const esquemaFiltroTurma = z.strictObject({
   curso: lista(z.enum(CURSOS)),
   periodo: lista(z.enum(PERIODOS)),
-  turma: lista(texto(20).regex(/^\P{Cc}*$/u)),
+  turma: lista(texto(20).regex(/^[^\p{Cc}\p{Cs}]*$/u)),
   termo: lista(z.enum(TERMOS)),
 });
 
@@ -68,7 +69,14 @@ export type FiltroGravado = z.infer<typeof esquemaFiltroGravado>;
  * na renderização (T14). Qualquer outra chave é rejeitada (whitelist).
  */
 export const esquemaVariaveis = z.strictObject({
-  prazo: z.string().trim().min(1).max(100).optional(),
+  prazo: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    // O jsonb recusa os dois com erro.
+    .refine((v) => v.isWellFormed() && !v.includes('\0'))
+    .optional(),
 });
 export type VariaveisComunicado = z.infer<typeof esquemaVariaveis>;
 
