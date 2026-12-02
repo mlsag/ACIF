@@ -24,6 +24,8 @@ export type CodigoErroEnvio =
   | 'conexao_insegura'
   | 'provedor_inacessivel'
   | 'tempo_esgotado'
+  /** O provedor recusou este destinatário; os demais envios do lote não são afetados. */
+  | 'destinatario_recusado'
   | 'recusado_pelo_provedor'
   | 'falha_inesperada';
 

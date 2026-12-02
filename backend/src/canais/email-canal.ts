@@ -56,13 +56,15 @@ export function traduzirErroSmtp(erro: unknown): FalhaEnvio {
   if (code === 'ETIMEDOUT' || code === 'EABORT') {
     return falha('tempo_esgotado', 'O provedor de e-mail não respondeu a tempo.', true);
   }
+  if (smtp && command === 'RCPT TO') {
+    return falha(
+      'destinatario_recusado',
+      `O provedor de e-mail recusou o destinatário${sufixo}.`,
+      temporario,
+    );
+  }
   if (smtp) {
-    const alvo =
-      command === 'RCPT TO'
-        ? 'o destinatário'
-        : command === 'MAIL FROM'
-          ? 'o remetente'
-          : 'o envio';
+    const alvo = command === 'MAIL FROM' ? 'o remetente' : 'o envio';
     return falha(
       'recusado_pelo_provedor',
       `O provedor de e-mail recusou ${alvo}${sufixo}.`,
@@ -76,7 +78,7 @@ export function traduzirErroSmtp(erro: unknown): FalhaEnvio {
       true,
     );
   }
-  if (code === 'EMESSAGE' || code === 'EENVELOPE') {
+  if (code === 'EMESSAGE') {
     return falha(
       'mensagem_invalida',
       'O provedor de e-mail não aceita esta mensagem (formato ou tamanho).',

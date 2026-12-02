@@ -103,7 +103,12 @@ const enderecoEmail = z.string().trim().max(254).pipe(z.email());
 
 const esquemaEnvEmail = z.object({
   NODE_ENV: z.string().optional(),
-  SMTP_HOST: z.string().trim().min(1).optional(),
+  // Só o nome ou IP: URL ou host:porta falharia apenas no envio, como se o provedor estivesse fora.
+  SMTP_HOST: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9.-]+$/)
+    .optional(),
   SMTP_PORTA: z.coerce.number().int().min(1).max(65535).optional(),
   SMTP_SEGURANCA: z.enum(SEGURANCAS_SMTP).optional(),
   SMTP_USUARIO: z.string().trim().min(1).optional(),
@@ -136,7 +141,9 @@ export function lerConfigEmail(env: NodeJS.ProcessEnv = process.env): ConfigEmai
   }
   const host = dados.SMTP_HOST ?? HOST_CAPTURA;
   const capturaLocal = HOSTS_LOCAIS.includes(host);
-  const seguranca = dados.SMTP_SEGURANCA ?? (capturaLocal ? 'nenhuma' : 'starttls');
+  // A 465 é TLS desde o início: com STARTTLS, a conexão ficaria muda até esgotar o tempo.
+  const padrao = dados.SMTP_PORTA === 465 ? 'tls' : capturaLocal ? 'nenhuma' : 'starttls';
+  const seguranca = dados.SMTP_SEGURANCA ?? padrao;
 
   if (!capturaLocal && seguranca === 'nenhuma') {
     throw new Error('SMTP_SEGURANCA=nenhuma só é aceita no SMTP local');

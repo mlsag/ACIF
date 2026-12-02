@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ResultadoEnvio } from '../src/canais/canal-envio.js';
 import { EmailCanal, traduzirErroSmtp } from '../src/canais/email-canal.js';
 import type { ConfigEmail } from '../src/config.js';
+import { certificadoAutoassinado } from './apoio/certificado.js';
 import { SmtpFalso, type RoteiroSmtp } from './apoio/smtp-falso.js';
 
 const DESTINO = { email: 'aluno.sintetico@example.com', telefone: null };
@@ -134,7 +135,9 @@ describe('EmailCanal: falhas viram ok:false (critério 2)', () => {
       const resultado = await enviarCom(roteiro);
       expect(resultado).toEqual({
         ok: false,
-        codigo: 'recusado_pelo_provedor',
+        codigo: trecho.startsWith('o destinatário')
+          ? 'destinatario_recusado'
+          : 'recusado_pelo_provedor',
         mensagem: `O provedor de e-mail recusou ${trecho}.`,
         temporario,
       });
@@ -210,6 +213,16 @@ describe('EmailCanal: falhas viram ok:false (critério 2)', () => {
     semVazamento(resultado);
   });
 
+  it('certificado que não é de confiança: não envia credencial nem mensagem', async () => {
+    const resultado = await enviarCom(
+      { tls: certificadoAutoassinado(), extensoes: ['AUTH PLAIN'] },
+      { seguranca: 'tls', credenciais: CREDENCIAIS, host: 'localhost' },
+    );
+    expect(resultado).toMatchObject({ ok: false, codigo: 'conexao_insegura', temporario: true });
+    expect(smtp!.comandos).toEqual([]);
+    semVazamento(resultado);
+  });
+
   it('tls numa porta sem TLS', async () => {
     const resultado = await enviarCom({}, { seguranca: 'tls' });
     expect(resultado).toMatchObject({ ok: false, codigo: 'conexao_insegura' });
@@ -265,6 +278,7 @@ describe('traduzirErroSmtp: casos sem servidor', () => {
   it.each([
     [{ code: 'ESOCKET', originalCode: 'DEPTH_ZERO_SELF_SIGNED_CERT' }, 'conexao_insegura', true],
     [{ code: 'EMESSAGE' }, 'mensagem_invalida', false],
+    [{ code: 'EENVELOPE', command: 'RCPT TO' }, 'falha_inesperada', true],
     [{ code: 'EAUTH' }, 'autenticacao_recusada', false],
     [undefined, 'falha_inesperada', true],
     [new Error('aluno.sintetico@example.com'), 'falha_inesperada', true],

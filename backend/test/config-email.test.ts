@@ -27,6 +27,7 @@ describe('configuração de e-mail (lerConfigEmail)', () => {
       capturaLocal: false,
     });
     expect(lerConfigEmail({ ...EXTERNO, SMTP_SEGURANCA: 'tls' })).toMatchObject({ porta: 465 });
+    expect(lerConfigEmail({ ...EXTERNO, SMTP_PORTA: '465' })).toMatchObject({ seguranca: 'tls' });
   });
 
   it('aceita trocar para os dados do TI só por variável', () => {
@@ -53,6 +54,8 @@ describe('configuração de e-mail (lerConfigEmail)', () => {
     [{ ...EXTERNO, SMTP_SEGURANCA: 'nenhuma' }, /SMTP_SEGURANCA=nenhuma/],
     [{ ...EXTERNO, SMTP_USUARIO: 'usuario' }, /definidos juntos/],
     [{ ...EXTERNO, SMTP_SENHA: 'senha-sintetica' }, /definidos juntos/],
+    [{ ...EXTERNO, SMTP_HOST: 'https://smtp.example.com' }, /inválida: SMTP_HOST$/],
+    [{ ...EXTERNO, SMTP_HOST: 'smtp.example.com:465' }, /inválida: SMTP_HOST$/],
     [{ SMTP_PORTA: '99999' }, /inválida: SMTP_PORTA$/],
     [{ SMTP_TIMEOUT_MS: '0' }, /inválida: SMTP_TIMEOUT_MS$/],
     [{ SMTP_SEGURANCA: 'ssl' }, /inválida: SMTP_SEGURANCA$/],

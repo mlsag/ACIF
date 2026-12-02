@@ -237,24 +237,25 @@ Código em `backend/src/canais/`: a porta (`canal-envio.ts`, com os tipos descri
   | Situação | `codigo` | `temporario` |
   |---|---|---|
   | E-mail do destino inválido | `destino_invalido` | não |
-  | Sem assunto ou corpo, ou mensagem que o servidor não comporta | `mensagem_invalida` | não |
+  | Sem assunto ou corpo | `mensagem_invalida` | não |
   | Autenticação recusada | `autenticacao_recusada` | só com resposta 4xx |
-  | TLS não oferecido, certificado inválido ou porta errada | `conexao_insegura` | sim, exceto com resposta 5xx |
+  | TLS não oferecido, certificado inválido ou `tls` numa porta sem TLS | `conexao_insegura` | sim, exceto com resposta 5xx |
   | Conexão recusada ou derrubada, DNS | `provedor_inacessivel` | sim |
-  | Servidor mudo ou lento demais | `tempo_esgotado` | sim |
-  | Remetente, destinatário ou envio recusado | `recusado_pelo_provedor` | 4xx sim, 5xx não |
+  | Servidor mudo ou lento demais, ou `starttls` numa porta só de TLS | `tempo_esgotado` | sim |
+  | Destinatário recusado (`RCPT TO`) | `destinatario_recusado` | 4xx sim, 5xx não |
+  | Remetente, conexão ou mensagem recusados (cota, tamanho, conteúdo) | `recusado_pelo_provedor` | 4xx sim, 5xx não |
   | Qualquer outra | `falha_inesperada` | sim |
 
 - **Sem PII nem segredo no erro:** a resposta do servidor SMTP costuma repetir o e-mail do destinatário. Dela só se aproveita o código numérico (ex.: `SMTP 550`).
 - **Tempo:** `SMTP_TIMEOUT_MS` (20 s) é o teto do envio inteiro, com um `AbortSignal`, e vale também para DNS, conexão, saudação e inatividade. Na T17, o adiamento de `proxima_tentativa` na reserva precisa ser maior que esse teto vezes os envios em sequência do lote, senão outro worker repete o envio. Um tempo esgotado depois de o servidor já ter aceitado a mensagem pode gerar duplicata na nova tentativa, dentro do *at-least-once* da seção 7.
 - **Registry:** `obter(nome)` lança `CanalNaoRegistradoError` quando não há adapter para o `canais.nome`. Quem chama converte em falha daquele envio, sem derrubar o lote. O `whatsapp` entra na T20.
-- **Ponto para a T17:** `autenticacao_recusada` definitiva atinge todos os envios do lote, e o reenvio de falhas é N2. Uma senha errada marcaria o comunicado inteiro como falha; vale rodar o `email:testar` antes de um disparo real.
+- **Ponto para a T17:** uma falha definitiva pode ser do lote inteiro, e não daquele aluno: senha errada (`autenticacao_recusada`), remetente não verificado ou cota esgotada (`recusado_pelo_provedor`). O reenvio de falhas é N2, então o comunicado todo ficaria como falha. Só `destino_invalido`, `mensagem_invalida` e `destinatario_recusado` dizem respeito a um envio específico; a T17 decide o que fazer com os demais. Alguns provedores recusam por cota já no `RCPT TO`, e isso não dá para distinguir. Vale rodar o `email:testar` antes de um disparo real.
 - **Configuração:** `lerConfigEmail` (`backend/src/config.ts`) valida as variáveis na subida e, no erro, cita só o nome delas. O `EmailCanal` recebe a `ConfigEmail` pronta e não lê o ambiente, então a T42 pode montá-la a partir do banco, com o ambiente como padrão.
 
   | Variável | Uso | Vazia |
   |---|---|---|
-  | `SMTP_HOST` | servidor SMTP | `mailpit` (captura local); obrigatória com `NODE_ENV=production` |
-  | `SMTP_SEGURANCA` | `starttls`, `tls` ou `nenhuma` | `starttls` no provedor externo; `nenhuma` no local |
+  | `SMTP_HOST` | servidor SMTP, só o nome ou IP (sem `https://` nem porta) | `mailpit` (captura local); obrigatória com `NODE_ENV=production` |
+  | `SMTP_SEGURANCA` | `starttls`, `tls` ou `nenhuma` | `tls` se a porta for 465; senão, `starttls` no provedor externo e `nenhuma` no local |
   | `SMTP_PORTA` | porta | 587, 465 ou 1025, conforme a segurança |
   | `SMTP_USUARIO`, `SMTP_SENHA` | credenciais, as duas ou nenhuma | sem autenticação |
   | `SMTP_TIMEOUT_MS` | teto do envio | 20000 |
@@ -430,7 +431,7 @@ type ResultadoEnvio =
 
 - **`DestinoAluno`** tem só os contatos. Nome, RA e curso não chegam ao canal, porque o texto já vem renderizado.
 - **`enviar` nunca lança.** `mensagem` é um texto do próprio ACIF, sem dado de aluno nem segredo, pronto para `envios.mensagem_erro`. `temporario` diz à T17 se vale tentar de novo.
-- **`CodigoErroEnvio`:** `destino_invalido`, `mensagem_invalida`, `autenticacao_recusada`, `conexao_insegura`, `provedor_inacessivel`, `tempo_esgotado`, `recusado_pelo_provedor` e `falha_inesperada`. Valem para todos os canais.
+- **`CodigoErroEnvio`:** `destino_invalido`, `mensagem_invalida`, `autenticacao_recusada`, `conexao_insegura`, `provedor_inacessivel`, `tempo_esgotado`, `destinatario_recusado`, `recusado_pelo_provedor` e `falha_inesperada`. Valem para todos os canais.
 
 Um canal novo exige 1 classe, 1 linha no registry e 1 versão de tom.
 

@@ -1,7 +1,10 @@
 // Servidor SMTP mínimo, só em 127.0.0.1, para testar o EmailCanal sem internet nem dependência nova.
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
+import { createServer as createServerTls } from 'node:tls';
 
 export interface RoteiroSmtp {
+  /** TLS desde o início (porta 465), com este certificado. */
+  tls?: { key: string; cert: string };
   saudacao?: string;
   /** Linhas extras do EHLO, como "AUTH PLAIN". */
   extensoes?: string[];
@@ -29,9 +32,11 @@ export class SmtpFalso {
   ) {}
 
   static async iniciar(roteiro: RoteiroSmtp = {}): Promise<SmtpFalso> {
-    const servidor = createServer();
+    const servidor = roteiro.tls ? createServerTls(roteiro.tls) : createServer();
     const smtp = new SmtpFalso(servidor, roteiro);
-    servidor.on('connection', (socket) => smtp.atender(socket));
+    servidor.on(roteiro.tls ? 'secureConnection' : 'connection', (socket: Socket) =>
+      smtp.atender(socket),
+    );
     await new Promise<void>((resolve) => servidor.listen(0, '127.0.0.1', resolve));
     return smtp;
   }
