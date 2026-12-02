@@ -229,6 +229,7 @@ describe.skipIf(!URL_TESTE)('busca de alunos com banco real', () => {
       ['% é texto comum', '%', ['P1']],
       ['_ é texto comum', '_', []],
       ['aspas não quebram o SQL', "' OR 1=1 --", []],
+      ['acento solto não vira busca vazia', '\u0301', []],
       ['surrogate solto não dá erro interno', '\ud800', []],
     ])('%s', async (_caso, busca, esperado) => {
       expect(await achar(busca)).toEqual(esperado);

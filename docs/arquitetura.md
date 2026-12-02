@@ -215,7 +215,7 @@ Camadas: `rotas/alunos.ts` (Zod) → `AlunoService` → `AlunoRepository` (Prism
 
 | Ponto | Decisão |
 |---|---|
-| Entrada | JSON estrito `{ filtro?, busca?, pagina?, por_pagina? }`. Corpo vazio devolve a primeira página de todos |
+| Entrada | JSON estrito `{ filtro?, busca?, pagina?, por_pagina? }`. Sem corpo, ou com `{}`, devolve a primeira página de todos |
 | Por que POST | O RA e o nome buscados são dados pessoais. O log da API já corta a query, mas um proxy (T34) gravaria a URL inteira por padrão |
 | Quem aparece | Só aluno ativo, com o e-mail confirmado. A visão do admin, com inativos, fica para a T35 |
 | Quem acessa | Docente e admin com sessão. O `app.autenticar` vai só nesta rota, porque as outras de `rotas/alunos.ts` são públicas |

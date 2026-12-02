@@ -578,7 +578,7 @@ paths:
         não irem para a URL.
 
         `busca`: sem diferença de acentos nem de maiúsculas. Cada palavra precisa aparecer no nome
-        ou no RA. `filtro` e `busca` combinam com E. Corpo vazio devolve a primeira página de todos.
+        ou no RA. `filtro` e `busca` combinam com E. Com `{}`, devolve a primeira página de todos.
 
         Ordem alfabética por `nome`, também sem diferença de acentos e maiúsculas, e depois por
         `id`. Página além do total devolve `itens: []` com o `total` real.

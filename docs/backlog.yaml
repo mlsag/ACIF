@@ -193,7 +193,7 @@ tasks:
       - "A lista filtrada e paginada está correta"
       - "A busca por RA e por nome funciona"
       - "Só usuário aprovado acessa"
-    status: in_progress
+    status: review
     branch: task/T09-api-alunos
     pr: null
     concluida_em: null

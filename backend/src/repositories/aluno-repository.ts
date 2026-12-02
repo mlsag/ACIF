@@ -81,7 +81,9 @@ export function normalizarTexto(texto: string): string {
 
 /** Palavras da busca, normalizadas e sem repetição. Todas precisam aparecer no nome ou no RA. */
 export function palavrasDaBusca(busca: string): string[] {
-  return [...new Set(normalizarTexto(busca).split(/\s+/).filter(Boolean))];
+  const palavras = [...new Set(normalizarTexto(busca).split(/\s+/).filter(Boolean))];
+  // Só acentos soltos somem na normalização: busca o texto cru, que não acha ninguém, em vez de todos.
+  return palavras.length > 0 || !busca.trim() ? palavras : [busca.trim()];
 }
 
 /**
