@@ -2,7 +2,14 @@
 // Só dados sintéticos (ADR 0009): domínio reservado example.com (RFC 2606), nomes "Aluno Sintético NN",
 // RA com prefixo SINT e telefone nulo (não há faixa de telefone reservada; regra 7 do CLAUDE.md).
 
-import { NOMES_CANAIS, type NomeCanal } from '../src/dominio/valores.js';
+import {
+  NOMES_CANAIS,
+  TERMOS,
+  type Curso,
+  type NomeCanal,
+  type Periodo,
+  type Termo,
+} from '../src/dominio/valores.js';
 
 export const DOMINIO_SINTETICO = 'example.com';
 export const QUANTIDADE_ALUNOS = 20;
@@ -11,23 +18,23 @@ export const EMAIL_ADMIN_PADRAO = `admin@${DOMINIO_SINTETICO}`;
 export const SENHA_ADMIN_DEV = 'acif-dev-somente-local';
 const TAMANHO_MINIMO_SENHA = 12;
 
-const CURSOS = [
+const CURSOS_SEED = [
   'Análise e Desenvolvimento de Sistemas',
   'Gestão Empresarial',
   'Mecatrônica Industrial',
-] as const;
-const PERIODOS = ['Manhã', 'Noite'] as const;
-const TERMOS = ['1', '2', '3', '4', '5', '6'] as const;
+] as const satisfies readonly Curso[];
+// Só 2 dos 3 períodos: com 3 cursos e 3 períodos, cada curso cairia sempre no mesmo período.
+const PERIODOS_SEED = ['Matutino', 'Noturno'] as const satisfies readonly Periodo[];
 
 export interface AlunoSintetico {
   ra: string;
   nome: string;
   email: string;
   telefone: null;
-  curso: string;
+  curso: Curso;
   turma: string | null;
-  periodo: string;
-  termo: string;
+  periodo: Periodo;
+  termo: Termo;
 }
 
 export interface CanalInicial {
@@ -59,9 +66,9 @@ export function gerarAlunosSinteticos(quantidade = QUANTIDADE_ALUNOS): AlunoSint
       nome: `Aluno Sintético ${n}`,
       email: `aluno.sintetico${n}@${DOMINIO_SINTETICO}`,
       telefone: null,
-      curso: escolher(CURSOS, i),
+      curso: escolher(CURSOS_SEED, i),
       turma: i % 4 === 0 ? null : escolher(['A', 'B'], i),
-      periodo: escolher(PERIODOS, i),
+      periodo: escolher(PERIODOS_SEED, i),
       termo: escolher(TERMOS, i),
     };
   });

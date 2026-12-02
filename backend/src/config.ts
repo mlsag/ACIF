@@ -68,6 +68,43 @@ export function lerConfigAuth(env: NodeJS.ProcessEnv = process.env): ConfigAuth 
   };
 }
 
+/** Configuração do cadastro público de aluno (T08). */
+export interface ConfigAlunos {
+  /** Endereço do front usado no link de confirmação, sem barra final. */
+  appUrl: string;
+  /** Pedidos por hora, por IP, em cada rota pública de aluno. */
+  rateLimitMax: number;
+}
+
+const esquemaEnvAlunos = z.object({
+  NODE_ENV: z.string().optional(),
+  // Sem query nem fragmento: o link acrescenta o próprio caminho e o `#token=`.
+  APP_URL: z
+    .string()
+    .trim()
+    .regex(/^[^?#]+$/)
+    .pipe(z.url({ protocol: /^https?$/ }))
+    .transform((v) => v.replace(/\/+$/, ''))
+    .optional(),
+  CADASTRO_ALUNO_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+});
+
+/** Lê e valida a configuração do cadastro de aluno. Em produção, APP_URL é obrigatória. */
+export function lerConfigAlunos(env: NodeJS.ProcessEnv = process.env): ConfigAlunos {
+  const resultado = esquemaEnvAlunos.safeParse(semVazias(env));
+  if (!resultado.success) {
+    throw new Error(`configuração de alunos inválida: ${nomesInvalidos(resultado.error)}`);
+  }
+  const dados = resultado.data;
+  if (!dados.APP_URL && dados.NODE_ENV === 'production') {
+    throw new Error('APP_URL é obrigatória em produção');
+  }
+  return {
+    appUrl: dados.APP_URL ?? 'http://localhost:5173',
+    rateLimitMax: dados.CADASTRO_ALUNO_RATE_LIMIT_MAX,
+  };
+}
+
 /**
  * Como a conexão SMTP é protegida: `starttls` (porta 587), `tls` (TLS desde o início, porta 465) ou
  * `nenhuma`, aceita só no SMTP de captura local, porque a mensagem leva dados do aluno.

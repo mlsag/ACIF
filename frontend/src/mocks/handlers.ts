@@ -10,6 +10,7 @@ import {
   DOCENTES_MOCK,
   ERROS_MOCK,
   SENHA_MOCK,
+  TOKEN_CONFIRMACAO_MOCK,
   USUARIO_MOCK,
   resumir,
 } from './dados';
@@ -76,6 +77,19 @@ export const handlers = [
     const docente = DOCENTES_MOCK.find((d) => d.id === Number(params.id));
     if (!docente) return response(404).json(ERROS_MOCK.docenteNaoEncontrado);
     return response(200).json({ ...docente, status_aprovacao: 'bloqueado' });
+  }),
+
+  http.post('/alunos/cadastro', ({ response }) =>
+    response(202).json({
+      mensagem:
+        'Cadastro recebido. Abra o link que enviamos ao seu e-mail em até 24 horas para concluir.',
+    }),
+  ),
+
+  http.post('/alunos/confirmacao', async ({ request, response }) => {
+    const { token } = await request.json();
+    if (token !== TOKEN_CONFIRMACAO_MOCK) return response(422).json(ERROS_MOCK.linkInvalido);
+    return response(200).json({ mensagem: 'E-mail confirmado.' });
   }),
 
   http.post('/comunicados', async ({ request, response }) => {

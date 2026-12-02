@@ -12,6 +12,9 @@ import type {
 /** Senha aceita pelo mock de login; qualquer outra dá o 401 genérico. */
 export const SENHA_MOCK = 'senha-sintetica-mock';
 
+/** Token aceito pelo mock de confirmação de e-mail; qualquer outro dá o 422. */
+export const TOKEN_CONFIRMACAO_MOCK = 'token-sintetico-mock';
+
 export const USUARIO_MOCK: UsuarioSessao = {
   id: 1,
   nome: 'Docente Sintético',
@@ -61,5 +64,9 @@ export const ERROS_MOCK = {
     mensagem: 'Credenciais inválidas ou sessão expirada.',
   },
   naoEncontrado: { erro: 'nao_encontrado', mensagem: 'Comunicado não encontrado.' },
+  linkInvalido: {
+    erro: 'link_invalido',
+    mensagem: 'Link inválido ou vencido. Faça o cadastro de novo.',
+  },
   docenteNaoEncontrado: { erro: 'nao_encontrado', mensagem: 'Docente não encontrado.' },
 } as const satisfies Record<string, ErroApi>;

@@ -7,6 +7,7 @@ import {
   gerarAlunosSinteticos,
   lerDadosAdmin,
 } from '../prisma/seed-dados.js';
+import { CURSOS, PERIODOS, TERMOS } from '../src/dominio/valores.js';
 
 describe('dados do seed (critério 3: apenas dados sintéticos)', () => {
   const alunos = gerarAlunosSinteticos();
@@ -27,11 +28,11 @@ describe('dados do seed (critério 3: apenas dados sintéticos)', () => {
     }
   });
 
-  it('preenche os campos obrigatórios e varia curso, período e termo', () => {
+  it('usa só os valores das listas únicas (T08) e varia curso, período e termo', () => {
     for (const aluno of alunos) {
-      expect(aluno.curso).not.toBe('');
-      expect(aluno.periodo).not.toBe('');
-      expect(aluno.termo).not.toBe('');
+      expect(CURSOS).toContain(aluno.curso);
+      expect(PERIODOS).toContain(aluno.periodo);
+      expect(TERMOS).toContain(aluno.termo);
     }
     expect(new Set(alunos.map((a) => a.curso)).size).toBeGreaterThan(1);
     expect(new Set(alunos.map((a) => a.periodo)).size).toBeGreaterThan(1);

@@ -1,10 +1,16 @@
 import fastifyRateLimit from '@fastify/rate-limit';
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
-import type { ConfigAuth } from './config.js';
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyServerOptions,
+} from 'fastify';
+import type { ConfigAlunos, ConfigAuth } from './config.js';
 import { registrarAutenticacao } from './plugins/autenticacao.js';
+import { rotasAlunos } from './rotas/alunos.js';
 import { rotasAuth } from './rotas/auth.js';
 import { rotasComunicados } from './rotas/comunicados.js';
 import { rotasDocentes } from './rotas/docentes.js';
+import type { AlunoService } from './services/aluno-service.js';
 import type { AuthService } from './services/auth-service.js';
 import type { ComunicadoService } from './services/comunicado-service.js';
 import type { DocenteService } from './services/docente-service.js';
@@ -23,6 +29,8 @@ export interface OpcoesApp {
   comunicados?: { comunicadoService: ComunicadoService };
   /** Cadastro e aprovação de docentes (T07); só são registradas junto com `auth`. */
   docentes?: { docenteService: DocenteService };
+  /** Cadastro público de aluno (T08); só é registrado junto com `auth`, que traz o rate limit. */
+  alunos?: { config: ConfigAlunos; alunoService: AlunoService };
 }
 
 /** URL sem query string: parâmetros de query nunca vão para o log. */
@@ -50,7 +58,21 @@ function opcoesLogger(logger: OpcoesApp['logger']): FastifyServerOptions['logger
  * Rotas de negócio sempre como rota → service → repository.
  */
 export function buildApp(opcoes: OpcoesApp = {}): FastifyInstance {
-  const app = Fastify({ logger: opcoesLogger(opcoes.logger) });
+  const app = Fastify({
+    logger: opcoesLogger(opcoes.logger),
+    // URL malformada (ex.: /comunicados/%zz): a resposta padrão repetiria o trecho da URL.
+    frameworkErrors: (_erro, _request, reply) => {
+      // O tipo genérico desta opção não aceita corpo nenhum.
+      void (reply as FastifyReply)
+        .code(400)
+        .send({ erro: 'requisicao_invalida', mensagem: 'Requisição inválida.' });
+    },
+  });
+
+  // O padrão do Fastify grava a URL com a query no log e a repete na resposta.
+  app.setNotFoundHandler((_request, reply) =>
+    reply.code(404).send({ erro: 'nao_encontrado', mensagem: 'Não encontrado.' }),
+  );
 
   // Erros sem detalhes: a mensagem de validação ou do banco pode carregar dados da requisição.
   app.setErrorHandler(
@@ -76,7 +98,7 @@ export function buildApp(opcoes: OpcoesApp = {}): FastifyInstance {
 
   if (opcoes.auth) {
     const { config, authService } = opcoes.auth;
-    // global: false — só as rotas com config.rateLimit são limitadas (login e cadastro de docente).
+    // global: false — só as rotas com config.rateLimit são limitadas (login e rotas públicas de cadastro).
     app.register(fastifyRateLimit, { global: false });
     registrarAutenticacao(app, config, authService);
     // Rotas dentro de um plugin: são registradas depois do rate limit, cujo hook onRoute precisa existir antes.
@@ -90,6 +112,11 @@ export function buildApp(opcoes: OpcoesApp = {}): FastifyInstance {
     const docentes = opcoes.docentes;
     if (docentes) {
       app.register(async (instancia) => rotasDocentes(instancia, config, docentes.docenteService));
+    }
+
+    const alunos = opcoes.alunos;
+    if (alunos) {
+      app.register(async (instancia) => rotasAlunos(instancia, alunos.config, alunos.alunoService));
     }
   }
 

@@ -111,27 +111,26 @@ openapi.yaml  contrato HTTP da API (T04)
 
 - **CI** (`.github/workflows/ci.yml`), sem segredos e com dois jobs:
   - `checks`: lint, typecheck, testes e build, com um serviço PostgreSQL só para os testes de integração (banco `acif_test`, desde a T03). Desde a T04, o lint inclui o do `openapi.yaml` (Redocly), e um passo regenera os tipos da API e falha se `frontend/src/api/schema.gerado.ts` estiver desatualizado.
-  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit.
+  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir.
 - As imagens de produção, o backup e a retomada do worker ficam para a T34.
 
 ### Contrato da API (T04)
 
-O contrato HTTP fica em [`openapi.yaml`](../openapi.yaml), na raiz, em OpenAPI 3.1.1. Ele é escrito à mão (spec-first) e muda só por `/mudanca-contrato`. As tabelas "Registro para a T04" das seções Auth, Docentes e Comunicados abaixo estão descritas nele.
+O contrato HTTP fica em [`openapi.yaml`](../openapi.yaml), na raiz, em OpenAPI 3.1.1. Ele é escrito à mão (spec-first) e muda só por `/mudanca-contrato`. As tabelas "Registro para a T04" das seções Auth, Docentes, Alunos e Comunicados abaixo estão descritas nele.
 
-- **Organização:** uma tag por área; schemas e respostas de erro em `components`. Os erros seguem `{ erro, mensagem }`, com `erro` fixo por resposta (`requisicao_invalida`, `nao_autenticado`, `acesso_negado`, `nao_encontrado`, `conflito`, `comunicado_nao_editavel`, `canal_indisponivel`, `muitas_tentativas`, `erro_interno`). Outros 4xx do Fastify, como 415 e 413, ficam na resposta `default`. Rota inexistente e URL malformada saem no formato do próprio Fastify, fora desse padrão. A sessão é o `securityScheme` `sessao` (cookie `acif_sessao`), global, e as rotas públicas usam `security: []`. `servers`: `/api` (proxy do Vite, T10) e `http://localhost:3333`.
+- **Organização:** uma tag por área; schemas e respostas de erro em `components`. Os erros seguem `{ erro, mensagem }`, com `erro` fixo por resposta (`requisicao_invalida`, `nao_autenticado`, `acesso_negado`, `nao_encontrado`, `conflito`, `comunicado_nao_editavel`, `canal_indisponivel`, `aluno_ja_cadastrado`, `link_invalido`, `email_nao_enviado`, `muitas_tentativas`, `erro_interno`). Outros 4xx do Fastify, como 415 e 413, ficam na resposta `default`. Rota inexistente (404 `nao_encontrado`) e URL malformada (400 `requisicao_invalida`) seguem o mesmo formato, sem repetir a URL na resposta nem gravar a query no log (ajuste da revisão da T08). A sessão é o `securityScheme` `sessao` (cookie `acif_sessao`), global, e as rotas públicas usam `security: []`. `servers`: `/api` (proxy do Vite, T10) e `http://localhost:3333`.
 - **Status das operações:** `x-acif-status: implementado` descreve o código atual. `planejado` é contrato aprovado em 12/11/2026 e ainda não implementado, com a task dona em `x-acif-task`. Implementar uma operação planejada exatamente como está não é mudança de contrato; alterá-la é. O que ainda não tem decisão aparece como "Pendente" na `description` e cabe à task dona:
 
   | Operação planejada | Task | Pendente |
   |---|---|---|
-  | `GET /alunos` (filtros, `busca` por RA ou nome, paginação; sem e-mail e telefone) | T09 | valores de `periodo`; inclusão de inativos; ordem; `busca` (RA ou nome) na query ou no corpo |
+  | `GET /alunos` (filtros, `busca` por RA ou nome, paginação; sem e-mail e telefone) | T09 | inclusão de inativos; ordem; `busca` (RA ou nome) na query ou no corpo |
   | `POST /destinatarios/previa` `{ filtro_destinatarios, canais }` → `{ total, por_canal }` | T13 | semântica exata de `total` e `por_canal` |
   | `POST /comunicados/{id}/gerar` → `200 { versoes }` ou `503 ia_indisponivel` | T22 | sobrescrever versões editadas; sem `prompt_original` ou fora de rascunho; destino do `variaveis.prazo` devolvido pelo LLM |
   | `PATCH /comunicados/{id}/versoes/{canal}` | T22, T23 | como a versão manual é criada quando a IA falha; limites do `corpo_template`; resposta para versão inexistente |
   | `POST /comunicados/{id}/disparar` → `202 { total_envios }` ou `422 disparo_invalido` com os erros do renderizador | T16 | resposta do 2º disparo (409 ou o mesmo 202); 0 destinatários; erro para título, conteúdo ou canal ausentes; canal inativo no disparo |
   | `GET /comunicados/{id}/envios/resumo` → `{ status, contagem, falhas }` | T18 | dados do aluno em cada falha (PII); paginação das falhas |
 
-- **Fora da v0:** o cadastro público e a confirmação de e-mail do aluno (T08) e a configuração de e-mail e WhatsApp (T42), que já exigem `/mudanca-contrato`.
-- **Pendência da T08:** o critério "RA ou e-mail duplicado é rejeitado" conflita com o padrão da T07 de não revelar se uma conta existe (mesma resposta para cadastro novo e duplicado). A T08 precisa decidir entre rejeitar com erro explícito, que permite enumerar alunos, ou responder igual e avisar por e-mail. Além disso, o schema não tem onde guardar o token de confirmação de e-mail.
+- **Fora da v0:** a configuração de e-mail e WhatsApp (T42), que exige `/mudanca-contrato`. O cadastro público e a confirmação de e-mail do aluno entraram na 0.2.0 (T08).
 - **Lint:** `npm run lint:api` (Redocly CLI, em `npm run lint`), configurado em `redocly.yaml` sem telemetria. Duas regras do `recommended` ficam desligadas: `operation-4xx-response` (`/health` e `/auth/logout` não têm 4xx) e `no-server-example.com` (o servidor é local, ADR 0005).
 - **Divergência com o backend:** `backend/test/contrato-openapi.test.ts`, sem banco, com repositórios em memória. Ele confere que as rotas registradas no Fastify são exatamente as operações `implementado` do spec e valida as respostas reais (sucesso e erros, inclusive 415, 429 e 500) contra o schema com Ajv (JSON Schema 2020-12). Toda operação implementada precisa ser exercitada, e as não públicas têm de dar 401 sem cookie. O teste não confere os limites de entrada (tamanhos e faixas), que dependem de revisão.
 - **Tipos no front (critério 1):** `npm run gerar:api -w frontend` roda o `openapi-typescript` e gera `frontend/src/api/schema.gerado.ts`, versionado e fora do ESLint e do Prettier. O CI regenera e falha se houver diff. `frontend/src/api/tipos.ts` expõe aliases, e `frontend/src/api/cliente.ts` cria o cliente `openapi-fetch` (base `/api`), em que caminho, parâmetros e corpos fora do contrato não compilam (`tipos.test.ts`, com `@ts-expect-error`).
@@ -181,6 +180,36 @@ Camadas: `rotas/docentes.ts` (Zod) → `DocenteService` → `UsuarioRepository` 
 - **Logs sem PII:** nome, e-mail e senha não são logados. Cada decisão que altera o status gera um log só com ids: `{ evento: 'docente_aprovado' | 'docente_bloqueado', id_docente, id_admin }`.
 - **LGPD:** nome e e-mail de docente são dados pessoais. Só o admin os vê. Testes, E2E e demo usam só `@example.com`. Não há exclusão de docente nesta entrega (risco R17).
 
+### Alunos: cadastro público (T08)
+
+Camadas: `rotas/alunos.ts` (Zod) → `AlunoService` → `AlunoRepository` (Prisma). O e-mail sai só pela porta `CanalEnvio`, com `registry.obter('email')`. A `/mudanca-contrato` da T08 alterou o `openapi.yaml` (0.2.0) e não mudou o `schema.prisma` nem a porta. O aluno não tem login; as duas rotas são públicas:
+
+| Método e caminho | Entrada | Saída | Códigos |
+|---|---|---|---|
+| `POST /alunos/cadastro` | JSON estrito `{ ra, nome, email, curso, periodo, termo, consentimento_lgpd, telefone? }`. `ra` com trim e maiúsculas, de 5 a 20 letras ou números, sempre texto; `nome` de 2 a 120, sem caracteres de controle; `email` com trim e minúsculas, até 254; `telefone` celular brasileiro em E.164 ou `null`; `consentimento_lgpd` só o booleano `true`. Qualquer outra chave dá 400 | `202 { mensagem }` | 202, 400, 409, 429, 503 |
+| `POST /alunos/confirmacao` | JSON estrito `{ token }`, de 1 a 200 caracteres | `200 { mensagem }` | 200, 400, 422, 429 |
+
+| Estado | `email_confirmado_em` | `ativo` |
+|---|---|---|
+| Pendente | nulo | `false` |
+| Ativo | preenchido | `true` |
+| Desativado | preenchido | `false` |
+
+- **Consentimento (critério 1):** sem `consentimento_lgpd: true`, a resposta é 400 antes do service, e nada é gravado. Com ele, `consentimento_lgpd_em` recebe a hora do servidor. O texto está em [consentimento-aluno.md](consentimento-aluno.md).
+- **Duplicado (critério 2):** RA ou e-mail de um cadastro **já confirmado**, mesmo desativado, dá `409 aluno_ja_cadastrado`, sem dizer qual dos dois e sem alterar nada. É diferente da T07, que esconde a duplicidade: lá o e-mail é a credencial de uma conta; aqui, um 202 deixaria o aluno esperando um e-mail que nunca chega. O risco que resta é o R18.
+- **Pendente é substituído:** senão, quem errou o e-mail ficaria com o próprio RA bloqueado. Numa transação, o repository apaga os pendentes com o mesmo RA ou e-mail, e também os vencidos, e cria o novo. Se a chave única acusar um confirmado (`P2002`), o rollback devolve os pendentes. Se cadastros simultâneos travarem um ao outro (deadlock, `P2034`), a transação é repetida até 5 vezes. Envios simultâneos do mesmo cadastro podem dar 202 e 409, com uma só linha.
+- **Confirmação (critério 3):** só o POST ativa, num único `updateMany` condicionado a `email_confirmado_em` nulo. Repetir o link dá 200, sem nova escrita e sem reativar um aluno desativado. Token malformado, adulterado, vencido ou substituído dá o mesmo `422 link_invalido`.
+- **Token sem estado:** `<id>.<HMAC-SHA256>`, em `dominio/token-confirmacao.ts`. A assinatura cobre id, e-mail e `data_cadastro`, e o link vale 24 horas a partir de `data_cadastro`. **Não é um JWT:** `app.autenticar` aceita JWT assinado com o `JWT_SECRET`, e um token do aluno 1 valeria como sessão do usuário 1. A chave é derivada do `JWT_SECRET` com HKDF, e há teste nos dois sentidos. Trocar o `JWT_SECRET` invalida os links pendentes.
+- **Link:** `APP_URL/alunos/confirmar#token=…`. O fragmento não vai ao servidor, a logs nem ao `Referer`. Não existe GET que confirme, porque leitores automáticos de e-mail abrem links. **A página ainda não existe (T10):** ela só deve fazer o POST no clique e limpar a URL com `history.replaceState`. Até lá, a prova é feita com o token lido no Mailpit.
+- **Falha de envio:** o envio é síncrono e ocorre depois do commit, com teto de `SMTP_TIMEOUT_MS` (20 s). Qualquer `ok: false` do canal dá `503 email_nao_enviado`, e o pendente fica gravado: num tempo esgotado, o e-mail pode ter saído, e o link precisa funcionar.
+- **Reenvio:** é enviar o formulário de novo, sem endpoint próprio. O link anterior deixa de valer.
+- **E-mail sem dado digitado:** não leva nome nem RA, porque o endereço pode ser de outra pessoa.
+- **Rate limit:** `CADASTRO_ALUNO_RATE_LIMIT_MAX` por hora, por IP (padrão 30), com contadores separados para cadastro e confirmação. O limite é maior que o de docente porque os alunos da T36 estarão na mesma rede. Requisições inválidas também contam (R15).
+- **`APP_URL`:** http ou https, sem query nem fragmento. Padrão `http://localhost:5173` (no compose, com a `WEB_HOST_PORT`) e obrigatória com `NODE_ENV=production`. O compose publica a porta do front só em 127.0.0.1, então o link não abre no celular do aluno até a T34 tratar isso.
+- **Listas únicas:** `CURSOS`, `PERIODOS` (`Matutino`, `Vespertino`, `Noturno`) e `TERMOS` (`1` a `6`), em `valores.ts`, iguais aos enums do `openapi.yaml`. `[VERIFICAR]` a lista oficial de cursos com a coordenação antes da T36. Bancos criados antes da T08 têm `Manhã`/`Noite` no seed: recrie com `docker compose down -v`.
+- **Logs sem PII:** `aluno_cadastrado` e `aluno_confirmado`, só com `id_aluno`; `confirmacao_email_falhou`, com `id_aluno`, `codigo` e `temporario`. Nunca nome, RA, contato ou token.
+- **Passo E2E do CI:** usa RA e e-mail fixos, e vem depois do passo da T15, que exige uma só mensagem no Mailpit. Só passa num banco novo.
+
 ### Comunicados (T12)
 
 Camadas: `rotas/comunicados.ts` (Zod) → `ComunicadoService` → `ComunicadoRepository` e `CanalRepository` (Prisma). Todas as rotas exigem sessão (`app.autenticar`), e o dono é sempre `request.usuario.id`, nunca o corpo. Os formatos dos jsonb ficam em `backend/src/dominio/comunicado.ts`, para a T13, a T14 e a T16 reaproveitarem. Registro para a T04 documentar no `openapi.yaml`:
@@ -206,7 +235,7 @@ Camadas: `rotas/comunicados.ts` (Zod) → `ComunicadoService` → `ComunicadoRep
 - **Erros:** `400 requisicao_invalida` genérico (sem detalhar o campo), `401 nao_autenticado` (T06), `404 { "erro": "nao_encontrado" }`, `409 { "erro": "comunicado_nao_editavel" }`, `422 { "erro": "canal_indisponivel" }`. Os jsonb são revalidados na leitura; dado corrompido vira 500 genérico.
 - **Logs sem PII:** título, conteúdo, prompt e variáveis não são logados; só método e URL.
 - **Para a T16:** exigir `titulo`, `conteudo` e ao menos um canal; checar de novo se os canais seguem ativos (o admin pode desativar um canal depois de gravado no rascunho); tirar o comunicado de `rascunho` com um `updateMany` condicionado a `status = 'rascunho'`. A partir daí, a T12 responde 409 sem mudança.
-- **Pendência para a T13 (risco):** os valores de período divergem. O seed grava `Manhã`/`Noite`, e o protótipo (tela 03) mostra `Matutino`/`Vespertino`/`Noturno`. A T12 não valida os valores do filtro contra uma lista fixa; a T13 (e o cadastro da T09) precisam alinhar os valores, senão o filtro por período não casa com os alunos.
+- **Para a T13:** as listas de curso, período e termo foram definidas na T08 (`CURSOS`, `PERIODOS` e `TERMOS`, em `backend/src/dominio/valores.ts`), e o seed já as usa. O filtro ainda aceita qualquer texto; a T13 aplica as listas a `FiltroTurma` e `esquemaFiltroTurma`, mudança já aprovada na `/mudanca-contrato` da T08. Como o filtro é revalidado na leitura, um rascunho antigo com valor fora da lista (ex.: `Noite`) passaria a dar 500: a T13 precisa tratar isso.
 
 ### Renderizador (T14)
 
@@ -228,7 +257,7 @@ Módulo puro em `backend/src/dominio/renderizador.ts`: sem Prisma, sem rede e se
 
 ### CanalEnvio e EmailCanal (T15)
 
-Código em `backend/src/canais/`: a porta (`canal-envio.ts`, com os tipos descritos na seção 5), o `RegistryCanais` e o `EmailCanal`. Não há rota nova. A T08 (confirmação de e-mail, pela API) e a T17 (worker) são os primeiros consumidores: cada processo monta `new RegistryCanais({ email: new EmailCanal(lerConfigEmail()) })`. Hoje, a API e o worker só validam a configuração na subida.
+Código em `backend/src/canais/`: a porta (`canal-envio.ts`, com os tipos descritos na seção 5), o `RegistryCanais` e o `EmailCanal`. Não há rota nova. Cada processo monta `new RegistryCanais({ email: new EmailCanal(lerConfigEmail()) })`. A API já o monta na subida, para a confirmação de e-mail do aluno (T08); o worker, por enquanto, só valida a configuração, até a T17.
 
 - **SMTP genérico** com Nodemailer 10.6.2, que já traz os tipos. Trocar de provedor, ou passar a usar os dados do TI da Fatec, é trocar variáveis, sem mudar código ([ADR 0006](adr/0006-remetente-email.md)). Cada envio abre uma conexão, sem pool; se o volume da T17 pedir, o pool entra dentro do `EmailCanal`.
 - **Mensagem:** só texto puro, então não há HTML a escapar. Um único destinatário por envio. Caracteres de controle e quebras de linha do assunto viram espaço, para não injetar cabeçalhos. Destino inválido, ou mensagem sem assunto ou corpo, nem chega ao SMTP.
@@ -393,6 +422,8 @@ O ER não define estes pontos. Eles foram fixados no `backend/prisma/schema.pris
 | Tamanhos de varchar | `nome` 120; `email` 254; `senha` 255 (guarda o hash argon2id); `papel` e status 20; `ra`, `telefone`, `turma`, `periodo` e `termo` 20; `curso` 120; `titulo` e `assunto` 200; `origem` 10; `canais.nome` 30; `id_externo` 255 |
 | Chaves estrangeiras | `ON DELETE RESTRICT` em todas. A exclusão de aluno com histórico de envios fica para a T35 |
 | Nomes no Prisma | Model no singular com `@@map` para a tabela (`Usuario` → `usuarios`); campos em snake_case, iguais às colunas |
+| Listas de `alunos` (T08) | `curso`, `periodo` e `termo` só aceitam os valores de `CURSOS`, `PERIODOS` e `TERMOS` (`valores.ts`), validados no código. `turma` não é coletada no cadastro público e fica nula; só o seed a preenche |
+| `alunos.ativo` (T08) | O padrão da coluna é `true`, mas o cadastro público grava `ativo: false` explícito, até a confirmação do e-mail |
 | Seed | Só dados sintéticos: alunos `Aluno Sintético NN`, e-mails `@example.com` (domínio reservado, RFC 2606), RA `SINTnnnn` e telefone nulo, porque não há faixa de telefone reservada (regra 7). Admin em `SEED_ADMIN_EMAIL` e `SEED_ADMIN_SENHA`, com padrão só de desenvolvimento |
 
 **Destinatários:** o filtro aceita curso, período, turma, termo ou aluno individual. Filtro vazio significa todos os alunos ativos, opção que aparece no fluxograma e no painel. A tela sempre mostra a prévia de contagem antes do disparo.
@@ -571,6 +602,8 @@ sequenceDiagram
 - Logs não contêm PII.
 - Sem consentimento, o aluno não é cadastrado.
 - O aluno pode ser desativado.
+- O texto do termo fica em [consentimento-aluno.md](consentimento-aluno.md), com versões que nunca são apagadas. A data em `consentimento_lgpd_em` identifica a versão aceita; falta a validação do orientador (T35).
+- Cadastro não confirmado é descartado depois de 24 horas, mas só quando chega o próximo cadastro. Por isso, o e-mail não promete exclusão em 24 horas, e a T44 precisa apagar também os pendentes.
 
 O enquadramento acadêmico aprovado está no [ADR 0009](adr/0009-lgpd.md): dados sintéticos no desenvolvimento e na demo, dado real só na sessão de teste controlada, termo de consentimento, minimização de campos, desativação e exclusão de aluno no admin e descarte dos dados de teste após a defesa.
 
