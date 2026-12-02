@@ -11,9 +11,13 @@ info:
   description: |
     API do ACIF. Sessão em cookie httpOnly `acif_sessao` (JWT HS256, 8h), aceito só no cookie.
 
-    - Erros sempre no formato `{ erro, mensagem }`, sem detalhar o campo inválido nem ecoar dados
-      da requisição.
-    - Dados só no corpo JSON, nunca na query (a URL vai para o log, sem a query string).
+    - Erros das operações no formato `{ erro, mensagem }`, sem detalhar o campo inválido nem ecoar
+      dados da requisição. Exceção: rota inexistente e URL malformada são respondidas pelo Fastify,
+      com o formato dele (`{ statusCode, error, message }`).
+    - Credenciais e dados de cadastro só no corpo JSON. A query leva filtros e paginação; o log da
+      API guarda a URL sem a query string.
+    - Textos passam por trim antes da validação: os limites valem para o texto já sem espaços nas
+      pontas, exceto a senha, que não sofre trim.
     - `x-acif-status: implementado` descreve o código atual; `planejado` é contrato aprovado mas
       ainda não implementado, com a task dona em `x-acif-task`.
   license:
@@ -506,7 +510,9 @@ paths:
         - name: busca
           in: query
           required: false
-          description: Trecho do RA ou do nome.
+          description: |
+            Trecho do RA ou do nome. É dado pessoal na URL: não vai para o log da API, mas pode ficar
+            no histórico do navegador. Pendente (T09): manter na query ou levar para o corpo.
           schema:
             type: string
             maxLength: 120

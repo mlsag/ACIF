@@ -1,5 +1,5 @@
 // Validação de respostas reais contra o openapi.yaml (T04). Usado só em testes.
-// Há uma cópia equivalente em frontend/src/test/contrato.ts, para os mocks MSW.
+// Há uma cópia em frontend/src/test/contrato.ts, para os mocks MSW (sem o `exigeSessao`).
 
 import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -44,6 +44,13 @@ export function operacoesImplementadas(): string[] {
     }
   }
   return lista.sort();
+}
+
+/** A operação exige sessão? O `security` dela vale sobre o global; lista vazia é pública. */
+export function exigeSessao(operacao: string): boolean {
+  const [metodo, caminho] = operacao.split(' ') as [string, string];
+  const definicao = caminhos()[caminho]![metodo.toLowerCase()] as Objeto;
+  return ((definicao.security ?? spec.security) as unknown[]).length > 0;
 }
 
 /**

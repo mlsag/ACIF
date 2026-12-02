@@ -1291,7 +1291,10 @@ export interface operations {
                 periodo?: string;
                 turma?: string;
                 termo?: string;
-                /** @description Trecho do RA ou do nome. */
+                /**
+                 * @description Trecho do RA ou do nome. É dado pessoal na URL: não vai para o log da API, mas pode ficar
+                 *     no histórico do navegador. Pendente (T09): manter na query ou levar para o corpo.
+                 */
                 busca?: string;
                 pagina?: components["parameters"]["Pagina"];
                 por_pagina?: components["parameters"]["PorPagina"];

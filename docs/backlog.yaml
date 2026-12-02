@@ -125,9 +125,9 @@ tasks:
     aceite:
       - "O front gera tipos a partir do openapi.yaml"
       - "O front gera mocks a partir do openapi.yaml"
-    status: in_progress
+    status: review
     branch: task/T04-openapi
-    pr: null
+    pr: 17
     concluida_em: null
   - id: T05
     marco: M0

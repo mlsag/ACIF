@@ -13,7 +13,7 @@ import { ComunicadoService } from '../src/services/comunicado-service.js';
 import { DocenteService } from '../src/services/docente-service.js';
 import { CanalRepositoryMemoria } from './apoio/canal-repository-memoria.js';
 import { ComunicadoRepositoryMemoria } from './apoio/comunicado-repository-memoria.js';
-import { operacoesImplementadas, validarResposta } from './apoio/contrato.js';
+import { exigeSessao, operacoesImplementadas, validarResposta } from './apoio/contrato.js';
 import { UsuarioRepositoryMemoria } from './apoio/usuario-repository-memoria.js';
 
 const TIMEOUT = 30_000;
@@ -139,6 +139,16 @@ describe('Contrato openapi.yaml x rotas reais (T04)', () => {
 
   it('as rotas registradas são exatamente as operações implementadas do spec', () => {
     expect(rotasRegistradas(ctx.app)).toEqual(operacoesImplementadas());
+  });
+
+  it('sem cookie, só as operações públicas do spec escapam do 401', async () => {
+    const metodos = { GET: 'get', POST: 'post', PATCH: 'patch', DELETE: 'delete' } as const;
+    for (const operacao of operacoesImplementadas()) {
+      const [metodo, caminho] = operacao.split(' ') as [keyof typeof metodos, string];
+      const url = caminho.replace(/\{\w+\}/g, '1');
+      const { status } = await request(ctx.app.server)[metodos[metodo]](url);
+      expect(status === 401, operacao).toBe(exigeSessao(operacao));
+    }
   });
 
   it('health e auth', async () => {
