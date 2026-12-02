@@ -173,12 +173,14 @@ tasks:
     agente: backend
     depende: [T03, T15]
     titulo: "Formulário público do aluno: e-mail, WhatsApp, curso/período/termo, consentimento LGPD, confirmação por e-mail, rate limit"
+    # "Duplicado" = RA ou e-mail de cadastro já confirmado (409). Cadastro pendente é substituído pelo
+    # novo envio, para não bloquear o RA de quem errou o e-mail (/mudanca-contrato da T08).
     aceite:
       - "Sem consentimento não cadastra"
       - "RA ou e-mail duplicado é rejeitado"
       - "Aluno só fica ativo após confirmar o e-mail"
-    status: todo
-    branch: null
+    status: in_progress
+    branch: task/T08-cadastro-aluno
     pr: null
     concluida_em: null
   - id: T09

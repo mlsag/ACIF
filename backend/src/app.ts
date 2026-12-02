@@ -1,10 +1,12 @@
 import fastifyRateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
-import type { ConfigAuth } from './config.js';
+import type { ConfigAlunos, ConfigAuth } from './config.js';
 import { registrarAutenticacao } from './plugins/autenticacao.js';
+import { rotasAlunos } from './rotas/alunos.js';
 import { rotasAuth } from './rotas/auth.js';
 import { rotasComunicados } from './rotas/comunicados.js';
 import { rotasDocentes } from './rotas/docentes.js';
+import type { AlunoService } from './services/aluno-service.js';
 import type { AuthService } from './services/auth-service.js';
 import type { ComunicadoService } from './services/comunicado-service.js';
 import type { DocenteService } from './services/docente-service.js';
@@ -23,6 +25,8 @@ export interface OpcoesApp {
   comunicados?: { comunicadoService: ComunicadoService };
   /** Cadastro e aprovação de docentes (T07); só são registradas junto com `auth`. */
   docentes?: { docenteService: DocenteService };
+  /** Cadastro público de aluno (T08); só é registrado junto com `auth`, que traz o rate limit. */
+  alunos?: { config: ConfigAlunos; alunoService: AlunoService };
 }
 
 /** URL sem query string: parâmetros de query nunca vão para o log. */
@@ -76,7 +80,7 @@ export function buildApp(opcoes: OpcoesApp = {}): FastifyInstance {
 
   if (opcoes.auth) {
     const { config, authService } = opcoes.auth;
-    // global: false — só as rotas com config.rateLimit são limitadas (login e cadastro de docente).
+    // global: false — só as rotas com config.rateLimit são limitadas (login e rotas públicas de cadastro).
     app.register(fastifyRateLimit, { global: false });
     registrarAutenticacao(app, config, authService);
     // Rotas dentro de um plugin: são registradas depois do rate limit, cujo hook onRoute precisa existir antes.
@@ -90,6 +94,11 @@ export function buildApp(opcoes: OpcoesApp = {}): FastifyInstance {
     const docentes = opcoes.docentes;
     if (docentes) {
       app.register(async (instancia) => rotasDocentes(instancia, config, docentes.docenteService));
+    }
+
+    const alunos = opcoes.alunos;
+    if (alunos) {
+      app.register(async (instancia) => rotasAlunos(instancia, alunos.config, alunos.alunoService));
     }
   }
 

@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { criarCliente } from '../api/cliente';
 import { METODOS, operacoesImplementadas, spec, validarResposta } from '../test/contrato';
-import { SENHA_MOCK, USUARIO_MOCK } from './dados';
+import { SENHA_MOCK, TOKEN_CONFIRMACAO_MOCK, USUARIO_MOCK } from './dados';
 import { handlers } from './handlers';
 import { servidorMock } from './node';
 
@@ -88,6 +88,30 @@ describe('Mocks MSW x openapi.yaml (T04)', () => {
     conferir('POST', aprovar, await cliente.POST(aprovar, { params: { path: { id: 10 } } }), 200);
     conferir('POST', aprovar, await cliente.POST(aprovar, { params: { path: { id: 99 } } }), 404);
     conferir('POST', bloquear, await cliente.POST(bloquear, { params: { path: { id: 10 } } }), 200);
+  });
+
+  it('cadastro e confirmação de aluno respondem conforme o contrato', async () => {
+    const cadastro = '/alunos/cadastro' as const;
+    const confirmacao = '/alunos/confirmacao' as const;
+    conferir(
+      'POST',
+      cadastro,
+      await cliente.POST(cadastro, {
+        body: {
+          ra: 'SINT0100',
+          nome: 'Aluno Sintético 100',
+          email: 'aluno.mock@example.com',
+          curso: 'Análise e Desenvolvimento de Sistemas',
+          periodo: 'Noturno',
+          termo: '4',
+          consentimento_lgpd: true,
+        },
+      }),
+      202,
+    );
+    const com = (token: string) => cliente.POST(confirmacao, { body: { token } });
+    conferir('POST', confirmacao, await com(TOKEN_CONFIRMACAO_MOCK), 200);
+    conferir('POST', confirmacao, await com('outro'), 422);
   });
 
   it('comunicados respondem conforme o contrato', async () => {

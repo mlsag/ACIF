@@ -100,7 +100,7 @@ alias dnpm='docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/app -
 
 # Subir e derrubar o ambiente (db, api :3333, worker, web :5173, mailpit :8025; .env é opcional, ver .env.example)
 docker compose up -d --build --wait
-docker compose down -v                   # -v apaga o banco local
+docker compose down -v                   # -v apaga o banco local; necessário se ele é anterior à T08 (o seed mudou os períodos)
 docker compose up -d --build --wait -V   # após mudar dependências (recria os volumes de node_modules)
 
 # Dependências, lint, tipos, testes e build (o mesmo que o CI roda)

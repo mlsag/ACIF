@@ -220,6 +220,60 @@ export interface paths {
         patch: operations["atualizarComunicado"];
         trace?: never;
     };
+    "/alunos/cadastro": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cadastro público de aluno (nasce inativo, até confirmar o e-mail)
+         * @description Exige `consentimento_lgpd: true`; sem ele, 400 e nada é gravado. O aluno só fica ativo em
+         *     POST /alunos/confirmacao, com o link enviado ao e-mail, que vale 24 horas.
+         *
+         *     RA ou e-mail de um cadastro já confirmado, ativo ou não, dá 409, sem dizer qual dos dois.
+         *     Cadastro ainda não confirmado não bloqueia: um novo envio com o mesmo RA ou e-mail o
+         *     substitui, invalida o link anterior e manda outro. É assim que se pede o reenvio.
+         *
+         *     503: o cadastro ficou pendente, mas o e-mail não foi aceito pelo provedor; basta enviar o
+         *     formulário de novo. Rate limit por IP (CADASTRO_ALUNO_RATE_LIMIT_MAX por hora, padrão 30);
+         *     requisições inválidas também consomem a cota.
+         */
+        post: operations["cadastrarAluno"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alunos/confirmacao": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirma o e-mail e ativa o aluno
+         * @description Chamado pela página do front quando a pessoa clica em confirmar. Não existe GET que confirme:
+         *     leitores automáticos de e-mail abrem links. O token vai só no corpo.
+         *
+         *     Idempotente: repetir o token de um cadastro já confirmado dá 200, sem nova escrita e sem
+         *     reativar aluno desativado. Token malformado, adulterado, vencido ou substituído dá o mesmo
+         *     422. Rate limit por IP igual ao do cadastro, em contador separado.
+         */
+        post: operations["confirmarEmailAluno"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alunos": {
         parameters: {
             query?: never;
@@ -232,8 +286,7 @@ export interface paths {
          * @description Planejado (T09). Exige sessão de usuário aprovado. Por minimização (LGPD), o item não traz
          *     e-mail nem telefone.
          *
-         *     Pendente (T09/T13): alinhar os valores de `periodo` (o seed grava `Manhã`/`Noite`; a tela 03
-         *     mostra `Matutino`/`Vespertino`/`Noturno`); se a lista inclui alunos inativos; ordem.
+         *     Pendente (T09): se a lista inclui alunos inativos; ordem.
          */
         get: operations["listarAlunos"];
         put?: never;
@@ -404,6 +457,21 @@ export interface components {
         NomeCanal: "email" | "whatsapp";
         /** @enum {string} */
         OrigemVersao: "ia" | "manual";
+        /**
+         * @description Lista única de `alunos.curso` (backend/src/dominio/valores.ts).
+         * @enum {string}
+         */
+        Curso: "Análise e Desenvolvimento de Sistemas" | "Gestão Empresarial" | "Mecatrônica Industrial" | "Sistemas para Internet";
+        /**
+         * @description Lista única de `alunos.periodo`, igual à da tela 03.
+         * @enum {string}
+         */
+        Periodo: "Matutino" | "Vespertino" | "Noturno";
+        /**
+         * @description Lista única de `alunos.termo`. Só o número; o front exibe "4º Termo".
+         * @enum {string}
+         */
+        Termo: "1" | "2" | "3" | "4" | "5" | "6";
         Mensagem: {
             mensagem: string;
         };
@@ -450,6 +518,34 @@ export interface components {
             pagina: number;
             por_pagina: number;
             total: number;
+        };
+        /** @description Objeto estrito: `ativo`, `turma`, `email_confirmado_em` ou qualquer outra chave dá 400. */
+        CadastroAluno: {
+            /** @description Só letras e números. Com trim e maiúsculas no servidor; zeros à esquerda são mantidos. */
+            ra: string;
+            /** @description Com trim no servidor; sem caracteres de controle. */
+            nome: string;
+            /**
+             * Format: email
+             * @description Com trim e minúsculas no servidor.
+             */
+            email: string;
+            /**
+             * @description Opcional. Celular brasileiro em E.164, sem espaços nem pontuação; o front converte o que
+             *     foi digitado. Sem telefone, o aluno recebe só por e-mail.
+             */
+            telefone?: string | null;
+            curso: components["schemas"]["Curso"];
+            periodo: components["schemas"]["Periodo"];
+            termo: components["schemas"]["Termo"];
+            /**
+             * @description Aceite explícito do termo de docs/consentimento-aluno.md. O servidor grava a data.
+             * @constant
+             */
+            consentimento_lgpd: true;
+        };
+        ConfirmacaoEmail: {
+            token: string;
         };
         /** @description Campos combinados com E; valores de um campo combinados com OU. Sem critério, vale todos os alunos ativos. */
         FiltroTurma: {
@@ -518,10 +614,10 @@ export interface components {
             id: number;
             ra: string;
             nome: string;
-            curso: string;
+            curso: components["schemas"]["Curso"];
             turma: string | null;
-            periodo: string;
-            termo: string;
+            periodo: components["schemas"]["Periodo"];
+            termo: components["schemas"]["Termo"];
         };
         PaginaAlunos: {
             itens: components["schemas"]["AlunoResumo"][];
@@ -631,6 +727,21 @@ export interface components {
         ErroCanalIndisponivel: {
             /** @constant */
             erro: "canal_indisponivel";
+            mensagem: string;
+        };
+        ErroAlunoJaCadastrado: {
+            /** @constant */
+            erro: "aluno_ja_cadastrado";
+            mensagem: string;
+        };
+        ErroLinkInvalido: {
+            /** @constant */
+            erro: "link_invalido";
+            mensagem: string;
+        };
+        ErroEmailNaoEnviado: {
+            /** @constant */
+            erro: "email_nao_enviado";
             mensagem: string;
         };
         ErroMuitasTentativas: {
@@ -753,6 +864,51 @@ export interface components {
                  *     }
                  */
                 "application/json": components["schemas"]["ErroCanalIndisponivel"];
+            };
+        };
+        /** @description RA ou e-mail de um cadastro já confirmado (não diz qual) */
+        AlunoJaCadastrado: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "erro": "aluno_ja_cadastrado",
+                 *       "mensagem": "RA ou e-mail já cadastrado."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ErroAlunoJaCadastrado"];
+            };
+        };
+        /** @description Token malformado, adulterado, vencido ou substituído (indistinguíveis de propósito) */
+        LinkInvalido: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "erro": "link_invalido",
+                 *       "mensagem": "Link inválido ou vencido. Faça o cadastro de novo."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ErroLinkInvalido"];
+            };
+        };
+        /** @description O provedor de e-mail não aceitou a mensagem; o cadastro segue pendente */
+        EmailNaoEnviado: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "erro": "email_nao_enviado",
+                 *       "mensagem": "Não foi possível enviar o e-mail de confirmação. Confira o endereço e tente de novo em alguns minutos."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ErroEmailNaoEnviado"];
             };
         };
         /** @description Rate limit atingido */
@@ -1284,13 +1440,98 @@ export interface operations {
             default: components["responses"]["OutroErroCliente"];
         };
     };
+    cadastrarAluno: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "ra": "SINT0100",
+                 *       "nome": "Aluno Sintético 100",
+                 *       "email": "aluno.sintetico100@example.com",
+                 *       "curso": "Análise e Desenvolvimento de Sistemas",
+                 *       "periodo": "Noturno",
+                 *       "termo": "4",
+                 *       "consentimento_lgpd": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["CadastroAluno"];
+            };
+        };
+        responses: {
+            /** @description Cadastro pendente gravado e e-mail de confirmação aceito pelo provedor */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "mensagem": "Cadastro recebido. Abra o link que enviamos ao seu e-mail em até 24 horas para concluir."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Mensagem"];
+                };
+            };
+            400: components["responses"]["RequisicaoInvalida"];
+            409: components["responses"]["AlunoJaCadastrado"];
+            429: components["responses"]["MuitasTentativas"];
+            500: components["responses"]["ErroInterno"];
+            503: components["responses"]["EmailNaoEnviado"];
+            default: components["responses"]["OutroErroCliente"];
+        };
+    };
+    confirmarEmailAluno: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "token": "token-recebido-por-email"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ConfirmacaoEmail"];
+            };
+        };
+        responses: {
+            /** @description E-mail confirmado (agora ou antes) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "mensagem": "E-mail confirmado."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Mensagem"];
+                };
+            };
+            400: components["responses"]["RequisicaoInvalida"];
+            422: components["responses"]["LinkInvalido"];
+            429: components["responses"]["MuitasTentativas"];
+            500: components["responses"]["ErroInterno"];
+            default: components["responses"]["OutroErroCliente"];
+        };
+    };
     listarAlunos: {
         parameters: {
             query?: {
-                curso?: string;
-                periodo?: string;
+                curso?: components["schemas"]["Curso"];
+                periodo?: components["schemas"]["Periodo"];
                 turma?: string;
-                termo?: string;
+                termo?: components["schemas"]["Termo"];
                 /**
                  * @description Trecho do RA ou do nome. É dado pessoal na URL: não vai para o log da API, mas pode ficar
                  *     no histórico do navegador. Pendente (T09): manter na query ou levar para o corpo.

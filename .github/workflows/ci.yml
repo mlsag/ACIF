@@ -134,6 +134,41 @@ jobs:
           curl -fsS http://127.0.0.1:8025/api/v1/messages | jq -e '.total == 1
             and .messages[0].To[0].Address == "aluno.sintetico@example.com"
             and .messages[0].From.Address == "acif@example.com"'
+      - name: Cadastro de aluno de ponta a ponta (T08)
+        # Depois do passo da T15 (que exige 1 só mensagem no Mailpit) e das contagens do seed.
+        # Aluno sintético. O token é lido no Mailpit, que só captura, e nunca vai para o log.
+        run: |
+          api=http://127.0.0.1:3333
+          mailpit=http://127.0.0.1:8025/api/v1
+          email='t08.e2e@example.com'
+          status() { curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' "$@"; }
+          no_banco() {
+            docker compose exec -T db psql -U acif -d acif -tAc \
+              "select ativo, email_confirmado_em is not null, consentimento_lgpd_em is not null from alunos where email = '$email'"
+          }
+          corpo() {
+            jq -n --arg email "$email" --argjson aceite "$1" '{ra: "SINTT08E2E", nome: "Aluno Sintetico E2E",
+              email: $email, curso: "Gestão Empresarial", periodo: "Noturno", termo: "4", consentimento_lgpd: $aceite}'
+          }
+          recusado=$(status -d "$(corpo false)" "$api/alunos/cadastro")
+          echo "cadastro sem consentimento: $recusado"; test "$recusado" = "400"
+          test -z "$(no_banco)"
+          cadastro=$(status -d "$(corpo true)" "$api/alunos/cadastro")
+          echo "cadastro: $cadastro"; test "$cadastro" = "202"
+          echo "ativo|confirmado|consentiu antes: $(no_banco)"; test "$(no_banco)" = "f|f|t"
+          id=$(curl -fsS "$mailpit/messages" \
+            | jq -r --arg e "$email" '[.messages[] | select(.To[0].Address == $e)][0].ID // empty')
+          test -n "$id"
+          token=$(curl -fsS "$mailpit/message/$id" \
+            | jq -r '.Text | capture("/alunos/confirmar#token=(?<t>[0-9]+[.][A-Za-z0-9_-]{43})").t')
+          test -n "$token"
+          adulterado=$(status -d "{\"token\":\"9$token\"}" "$api/alunos/confirmacao")
+          echo "token adulterado: $adulterado"; test "$adulterado" = "422"
+          confirmacao=$(status -d "{\"token\":\"$token\"}" "$api/alunos/confirmacao")
+          echo "confirmação: $confirmacao"; test "$confirmacao" = "200"
+          echo "ativo|confirmado|consentiu depois: $(no_banco)"; test "$(no_banco)" = "t|t|t"
+          duplicado=$(status -d "$(corpo true)" "$api/alunos/cadastro")
+          echo "cadastro repetido: $duplicado"; test "$duplicado" = "409"
       - run: curl -fsS http://127.0.0.1:5173/ | grep -i '<title>ACIF</title>'
       - name: Worker emitiu heartbeat
         run: |

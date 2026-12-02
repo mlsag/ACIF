@@ -1,5 +1,5 @@
 # Contrato HTTP do ACIF (T04). Mudanças só por /mudanca-contrato.
-# Fonte: docs/arquitetura.md (Auth T06, Docentes T07, Comunicados T12, Renderizador T14, seções 6 e 7)
+# Fonte: docs/arquitetura.md (Auth T06, Docentes T07, Alunos T08, Comunicados T12, Renderizador T14, seções 6 e 7)
 # e backend/src/rotas/*.ts. As operações já implementadas descrevem o código; as planejadas
 # (x-acif-status: planejado) são a proposta aprovada em 12/11/2026, com as lacunas marcadas
 # como "Pendente" na description, que a task dona decide.
@@ -7,7 +7,7 @@
 openapi: 3.1.1
 info:
   title: ACIF — App de Comunicação Interna Fatec
-  version: 0.1.0
+  version: 0.2.0
   description: |
     API do ACIF. Sessão em cookie httpOnly `acif_sessao` (JWT HS256, 8h), aceito só no cookie.
 
@@ -40,7 +40,7 @@ tags:
   - name: comunicados
     description: Rascunho de comunicado (T12)
   - name: alunos
-    description: Consulta de alunos (T09)
+    description: Cadastro público e confirmação de e-mail (T08); consulta de alunos (T09)
   - name: destinatarios
     description: Prévia de contagem de destinatários (T13)
   - name: versoes
@@ -469,6 +469,104 @@ paths:
         default:
           $ref: '#/components/responses/OutroErroCliente'
 
+  /alunos/cadastro:
+    post:
+      tags: [alunos]
+      operationId: cadastrarAluno
+      summary: Cadastro público de aluno (nasce inativo, até confirmar o e-mail)
+      description: |
+        Exige `consentimento_lgpd: true`; sem ele, 400 e nada é gravado. O aluno só fica ativo em
+        POST /alunos/confirmacao, com o link enviado ao e-mail, que vale 24 horas.
+
+        RA ou e-mail de um cadastro já confirmado, ativo ou não, dá 409, sem dizer qual dos dois.
+        Cadastro ainda não confirmado não bloqueia: um novo envio com o mesmo RA ou e-mail o
+        substitui, invalida o link anterior e manda outro. É assim que se pede o reenvio.
+
+        503: o cadastro ficou pendente, mas o e-mail não foi aceito pelo provedor; basta enviar o
+        formulário de novo. Rate limit por IP (CADASTRO_ALUNO_RATE_LIMIT_MAX por hora, padrão 30);
+        requisições inválidas também consomem a cota.
+      security: []
+      x-acif-status: implementado
+      x-acif-task: T08
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CadastroAluno'
+            example:
+              ra: SINT0100
+              nome: Aluno Sintético 100
+              email: aluno.sintetico100@example.com
+              curso: Análise e Desenvolvimento de Sistemas
+              periodo: Noturno
+              termo: '4'
+              consentimento_lgpd: true
+      responses:
+        '202':
+          description: Cadastro pendente gravado e e-mail de confirmação aceito pelo provedor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mensagem'
+              example:
+                mensagem: Cadastro recebido. Abra o link que enviamos ao seu e-mail em até 24 horas para concluir.
+        '400':
+          $ref: '#/components/responses/RequisicaoInvalida'
+        '409':
+          $ref: '#/components/responses/AlunoJaCadastrado'
+        '429':
+          $ref: '#/components/responses/MuitasTentativas'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
+        '503':
+          $ref: '#/components/responses/EmailNaoEnviado'
+        default:
+          $ref: '#/components/responses/OutroErroCliente'
+
+  /alunos/confirmacao:
+    post:
+      tags: [alunos]
+      operationId: confirmarEmailAluno
+      summary: Confirma o e-mail e ativa o aluno
+      description: |
+        Chamado pela página do front quando a pessoa clica em confirmar. Não existe GET que confirme:
+        leitores automáticos de e-mail abrem links. O token vai só no corpo.
+
+        Idempotente: repetir o token de um cadastro já confirmado dá 200, sem nova escrita e sem
+        reativar aluno desativado. Token malformado, adulterado, vencido ou substituído dá o mesmo
+        422. Rate limit por IP igual ao do cadastro, em contador separado.
+      security: []
+      x-acif-status: implementado
+      x-acif-task: T08
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmacaoEmail'
+            example:
+              token: token-recebido-por-email
+      responses:
+        '200':
+          description: E-mail confirmado (agora ou antes)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mensagem'
+              example:
+                mensagem: E-mail confirmado.
+        '400':
+          $ref: '#/components/responses/RequisicaoInvalida'
+        '422':
+          $ref: '#/components/responses/LinkInvalido'
+        '429':
+          $ref: '#/components/responses/MuitasTentativas'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
+        default:
+          $ref: '#/components/responses/OutroErroCliente'
+
   /alunos:
     get:
       tags: [alunos]
@@ -478,8 +576,7 @@ paths:
         Planejado (T09). Exige sessão de usuário aprovado. Por minimização (LGPD), o item não traz
         e-mail nem telefone.
 
-        Pendente (T09/T13): alinhar os valores de `periodo` (o seed grava `Manhã`/`Noite`; a tela 03
-        mostra `Matutino`/`Vespertino`/`Noturno`); se a lista inclui alunos inativos; ordem.
+        Pendente (T09): se a lista inclui alunos inativos; ordem.
       x-acif-status: planejado
       x-acif-task: T09
       parameters:
@@ -487,14 +584,12 @@ paths:
           in: query
           required: false
           schema:
-            type: string
-            maxLength: 120
+            $ref: '#/components/schemas/Curso'
         - name: periodo
           in: query
           required: false
           schema:
-            type: string
-            maxLength: 20
+            $ref: '#/components/schemas/Periodo'
         - name: turma
           in: query
           required: false
@@ -505,8 +600,7 @@ paths:
           in: query
           required: false
           schema:
-            type: string
-            maxLength: 20
+            $ref: '#/components/schemas/Termo'
         - name: busca
           in: query
           required: false
@@ -833,6 +927,33 @@ components:
           example:
             erro: canal_indisponivel
             mensagem: Canal inexistente ou inativo.
+    AlunoJaCadastrado:
+      description: RA ou e-mail de um cadastro já confirmado (não diz qual)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErroAlunoJaCadastrado'
+          example:
+            erro: aluno_ja_cadastrado
+            mensagem: RA ou e-mail já cadastrado.
+    LinkInvalido:
+      description: Token malformado, adulterado, vencido ou substituído (indistinguíveis de propósito)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErroLinkInvalido'
+          example:
+            erro: link_invalido
+            mensagem: Link inválido ou vencido. Faça o cadastro de novo.
+    EmailNaoEnviado:
+      description: O provedor de e-mail não aceitou a mensagem; o cadastro segue pendente
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErroEmailNaoEnviado'
+          example:
+            erro: email_nao_enviado
+            mensagem: Não foi possível enviar o e-mail de confirmação. Confira o endereço e tente de novo em alguns minutos.
     MuitasTentativas:
       description: Rate limit atingido
       content:
@@ -910,6 +1031,22 @@ components:
     OrigemVersao:
       type: string
       enum: [ia, manual]
+    Curso:
+      type: string
+      description: Lista única de `alunos.curso` (backend/src/dominio/valores.ts).
+      enum:
+        - Análise e Desenvolvimento de Sistemas
+        - Gestão Empresarial
+        - Mecatrônica Industrial
+        - Sistemas para Internet
+    Periodo:
+      type: string
+      description: Lista única de `alunos.periodo`, igual à da tela 03.
+      enum: [Matutino, Vespertino, Noturno]
+    Termo:
+      type: string
+      description: Lista única de `alunos.termo`. Só o número; o front exibe "4º Termo".
+      enum: ['1', '2', '3', '4', '5', '6']
 
     Mensagem:
       type: object
@@ -1008,6 +1145,55 @@ components:
           type: integer
         total:
           type: integer
+
+    CadastroAluno:
+      type: object
+      description: |
+        Objeto estrito: `ativo`, `turma`, `email_confirmado_em` ou qualquer outra chave dá 400.
+      required: [ra, nome, email, curso, periodo, termo, consentimento_lgpd]
+      additionalProperties: false
+      properties:
+        ra:
+          type: string
+          minLength: 5
+          maxLength: 20
+          pattern: '^[A-Za-z0-9]+$'
+          description: Só letras e números. Com trim e maiúsculas no servidor; zeros à esquerda são mantidos.
+        nome:
+          type: string
+          minLength: 2
+          maxLength: 120
+          description: Com trim no servidor; sem caracteres de controle.
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Com trim e minúsculas no servidor.
+        telefone:
+          type: [string, 'null']
+          pattern: '^\+55[1-9][1-9]9[0-9]{8}$'
+          description: |
+            Opcional. Celular brasileiro em E.164, sem espaços nem pontuação; o front converte o que
+            foi digitado. Sem telefone, o aluno recebe só por e-mail.
+        curso:
+          $ref: '#/components/schemas/Curso'
+        periodo:
+          $ref: '#/components/schemas/Periodo'
+        termo:
+          $ref: '#/components/schemas/Termo'
+        consentimento_lgpd:
+          type: boolean
+          const: true
+          description: Aceite explícito do termo de docs/consentimento-aluno.md. O servidor grava a data.
+    ConfirmacaoEmail:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 200
 
     FiltroTurma:
       type: object
@@ -1195,13 +1381,13 @@ components:
         nome:
           type: string
         curso:
-          type: string
+          $ref: '#/components/schemas/Curso'
         turma:
           type: [string, 'null']
         periodo:
-          type: string
+          $ref: '#/components/schemas/Periodo'
         termo:
-          type: string
+          $ref: '#/components/schemas/Termo'
     PaginaAlunos:
       type: object
       required: [itens, pagina, por_pagina, total]
@@ -1439,6 +1625,36 @@ components:
         erro:
           type: string
           const: canal_indisponivel
+        mensagem:
+          type: string
+    ErroAlunoJaCadastrado:
+      type: object
+      required: [erro, mensagem]
+      additionalProperties: false
+      properties:
+        erro:
+          type: string
+          const: aluno_ja_cadastrado
+        mensagem:
+          type: string
+    ErroLinkInvalido:
+      type: object
+      required: [erro, mensagem]
+      additionalProperties: false
+      properties:
+        erro:
+          type: string
+          const: link_invalido
+        mensagem:
+          type: string
+    ErroEmailNaoEnviado:
+      type: object
+      required: [erro, mensagem]
+      additionalProperties: false
+      properties:
+        erro:
+          type: string
+          const: email_nao_enviado
         mensagem:
           type: string
     ErroMuitasTentativas:

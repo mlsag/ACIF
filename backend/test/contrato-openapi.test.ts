@@ -7,10 +7,14 @@ import type { FastifyInstance } from 'fastify';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { RegistryCanais } from '../src/canais/registry-canais.js';
 import type { ConfigAuth } from '../src/config.js';
+import { AlunoService } from '../src/services/aluno-service.js';
 import { AuthService } from '../src/services/auth-service.js';
 import { ComunicadoService } from '../src/services/comunicado-service.js';
 import { DocenteService } from '../src/services/docente-service.js';
+import { AlunoRepositoryMemoria } from './apoio/aluno-repository-memoria.js';
+import { CanalEmailFalso } from './apoio/canal-falso.js';
 import { CanalRepositoryMemoria } from './apoio/canal-repository-memoria.js';
 import { ComunicadoRepositoryMemoria } from './apoio/comunicado-repository-memoria.js';
 import { exigeSessao, operacoesImplementadas, validarResposta } from './apoio/contrato.js';
@@ -37,9 +41,14 @@ interface Contexto {
   app: FastifyInstance;
   comunicados: ComunicadoRepositoryMemoria;
   canais: CanalRepositoryMemoria;
+  canalEmail: CanalEmailFalso;
 }
 
-async function criarApp(hash: string, config: ConfigAuth): Promise<Contexto> {
+async function criarApp(
+  hash: string,
+  config: ConfigAuth,
+  rateLimitAlunos = 1000,
+): Promise<Contexto> {
   const usuarios = new UsuarioRepositoryMemoria();
   usuarios.adicionar({
     ...DOCENTE,
@@ -64,13 +73,23 @@ async function criarApp(hash: string, config: ConfigAuth): Promise<Contexto> {
   });
   const comunicados = new ComunicadoRepositoryMemoria();
   const canais = new CanalRepositoryMemoria();
+  const canalEmail = new CanalEmailFalso();
+  const appUrl = 'http://localhost:5173';
   const app = buildApp({
     auth: { config, authService: new AuthService(usuarios) },
     comunicados: { comunicadoService: new ComunicadoService(comunicados, canais) },
     docentes: { docenteService: new DocenteService(usuarios) },
+    alunos: {
+      config: { appUrl, rateLimitMax: rateLimitAlunos },
+      alunoService: new AlunoService(
+        new AlunoRepositoryMemoria(),
+        new RegistryCanais({ email: canalEmail }),
+        { jwtSecret: config.jwtSecret, appUrl },
+      ),
+    },
   });
   await app.ready();
-  return { app, comunicados, canais };
+  return { app, comunicados, canais, canalEmail };
 }
 
 function cookieDe(resposta: request.Response): string {
@@ -242,6 +261,49 @@ describe('Contrato openapi.yaml x rotas reais (T04)', () => {
     );
   });
 
+  it('alunos: cadastro e confirmação', async () => {
+    const api = request(ctx.app.server);
+    const cadastro = '/alunos/cadastro';
+    const confirmacao = '/alunos/confirmacao';
+    const corpo = {
+      ra: 'SINT0100',
+      nome: 'Aluno Sintético 100',
+      email: 'aluno.contrato@example.com',
+      curso: 'Análise e Desenvolvimento de Sistemas',
+      periodo: 'Noturno',
+      termo: '4',
+      consentimento_lgpd: true,
+    };
+
+    ctx.canalEmail.resultado = {
+      ok: false,
+      codigo: 'provedor_inacessivel',
+      mensagem: 'Falha sintética.',
+      temporario: true,
+    };
+    conferir('POST', cadastro, await api.post(cadastro).send(corpo), 503);
+    ctx.canalEmail.resultado = { ok: true, id_externo: null };
+    conferir('POST', cadastro, await api.post(cadastro).send(corpo), 202);
+    conferir(
+      'POST',
+      cadastro,
+      await api.post(cadastro).send({ ...corpo, consentimento_lgpd: false }),
+      400,
+    );
+
+    const token = ctx.canalEmail.ultimoToken();
+    conferir('POST', confirmacao, await api.post(confirmacao).send({}), 400);
+    conferir('POST', confirmacao, await api.post(confirmacao).send({ token: 'abc' }), 422);
+    conferir('POST', confirmacao, await api.post(confirmacao).send({ token }), 200);
+    conferir('POST', cadastro, await api.post(cadastro).send(corpo), 409);
+
+    // 415 do Fastify cai na resposta `default`.
+    for (const caminho of [cadastro, confirmacao]) {
+      const xml = await api.post(caminho).set('Content-Type', 'application/xml').send('<x/>');
+      conferir('POST', caminho, xml, 415, true);
+    }
+  });
+
   it('comunicados', async () => {
     const api = request(ctx.app.server);
     const com = <T extends request.Test>(req: T) => req.set('Cookie', cookieDocente);
@@ -311,17 +373,21 @@ describe('Contrato openapi.yaml x rotas reais (T04)', () => {
   it(
     '429 do rate limit segue o contrato',
     async () => {
-      const limitado = await criarApp(hash, {
-        ...configBase,
-        loginRateLimitMax: 1,
-        cadastroRateLimitMax: 1,
-      });
+      const limitado = await criarApp(
+        hash,
+        { ...configBase, loginRateLimitMax: 1, cadastroRateLimitMax: 1 },
+        1,
+      );
       try {
         const api = request(limitado.app.server);
         await api.post('/auth/login').send({});
         conferir('POST', '/auth/login', await api.post('/auth/login').send({}), 429);
         await api.post('/docentes/cadastro').send({});
         conferir('POST', '/docentes/cadastro', await api.post('/docentes/cadastro').send({}), 429);
+        for (const caminho of ['/alunos/cadastro', '/alunos/confirmacao']) {
+          await api.post(caminho).send({});
+          conferir('POST', caminho, await api.post(caminho).send({}), 429);
+        }
       } finally {
         await limitado.app.close();
       }

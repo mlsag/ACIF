@@ -27,6 +27,25 @@ export type StatusEnvio = (typeof STATUS_ENVIO)[number];
 export const NOMES_CANAIS = ['email', 'whatsapp'] as const;
 export type NomeCanal = (typeof NOMES_CANAIS)[number];
 
+// Listas únicas dos campos de turma de `alunos` (T08). O openapi.yaml repete os mesmos valores.
+
+/** Nomes por extenso. [VERIFICAR] com a coordenação a lista oficial antes da T36. */
+export const CURSOS = [
+  'Análise e Desenvolvimento de Sistemas',
+  'Gestão Empresarial',
+  'Mecatrônica Industrial',
+  'Sistemas para Internet',
+] as const;
+export type Curso = (typeof CURSOS)[number];
+
+/** Os mesmos da tela 03. */
+export const PERIODOS = ['Matutino', 'Vespertino', 'Noturno'] as const;
+export type Periodo = (typeof PERIODOS)[number];
+
+/** Só o número; o front exibe "4º Termo". */
+export const TERMOS = ['1', '2', '3', '4', '5', '6'] as const;
+export type Termo = (typeof TERMOS)[number];
+
 /**
  * Whitelist de placeholders (sem chaves). A sintaxe, a validação prévia do disparo e a
  * renderização ficam em `dominio/renderizador.ts` (T14), que mapeia a origem de cada valor.
