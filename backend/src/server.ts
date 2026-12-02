@@ -1,5 +1,5 @@
 import { buildApp } from './app.js';
-import { lerConfigAuth } from './config.js';
+import { lerConfigAuth, lerConfigEmail } from './config.js';
 import { PrismaCanalRepository } from './repositories/canal-repository.js';
 import { PrismaComunicadoRepository } from './repositories/comunicado-repository.js';
 import { criarPrismaClient } from './repositories/prisma.js';
@@ -12,6 +12,8 @@ const porta = Number(process.env.API_PORT ?? 3333);
 const host = process.env.API_HOST ?? '0.0.0.0';
 
 const config = lerConfigAuth();
+// Validada já na subida (T15). A T08 monta o RegistryCanais com ela para a confirmação de e-mail.
+const configEmail = lerConfigEmail();
 const prisma = criarPrismaClient();
 const usuarioRepository = new PrismaUsuarioRepository(prisma);
 const authService = new AuthService(usuarioRepository);
@@ -31,6 +33,9 @@ const app = buildApp({
 
 if (config.usandoSegredoDev) {
   app.log.warn('JWT_SECRET ausente: usando o segredo de desenvolvimento (proibido em produção)');
+}
+if (configEmail.capturaLocal) {
+  app.log.warn('SMTP local de captura: nenhum e-mail chega a um destinatário real');
 }
 
 for (const sinal of ['SIGINT', 'SIGTERM'] as const) {

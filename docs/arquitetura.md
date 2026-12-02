@@ -98,7 +98,7 @@ openapi.yaml  contrato HTTP da API (T04)
 
 - **npm workspaces** na raiz (`backend`, `frontend`): um lockfile, um `npm ci` e um lint compartilhado. Sem nx ou turborepo.
 - **Versões:** Node 26 (LTS ativa em 10/11/2026, fixada em `.nvmrc`) e PostgreSQL 18. As dependências ficam fixadas no `package-lock.json`.
-- **`docker-compose.yml`:** quatro serviços de longa duração e o `migrate` (T03), que roda uma vez. As portas são publicadas só em 127.0.0.1. O compose sobe sem `.env`, porque os padrões são só de desenvolvimento.
+- **`docker-compose.yml`:** cinco serviços de longa duração e o `migrate` (T03), que roda uma vez. As portas são publicadas só em 127.0.0.1. O compose sobe sem `.env`, porque os padrões são só de desenvolvimento.
 
   | Serviço | Porta | Healthcheck |
   |---|---|---|
@@ -106,11 +106,12 @@ openapi.yaml  contrato HTTP da API (T04)
   | `api` | 3333 | `GET /health` |
   | `worker` | sem porta | sem healthcheck; `restart: unless-stopped` |
   | `web` | 5173 | `GET /` |
+  | `mailpit` (T15) | 8025 (página e API); o SMTP 1025 só existe na rede do compose | `readyz`, da própria imagem; `api` e `worker` não dependem dele |
   | `migrate` (T03) | sem porta | roda uma vez: `prisma generate`, `migrate deploy` e seed (`SEED_AUTO=false` pula o seed); `api` e `worker` esperam ele terminar com sucesso |
 
 - **CI** (`.github/workflows/ci.yml`), sem segredos e com dois jobs:
   - `checks`: lint, typecheck, testes e build, com um serviço PostgreSQL só para os testes de integração (banco `acif_test`, desde a T03). Desde a T04, o lint inclui o do `openapi.yaml` (Redocly), e um passo regenera os tipos da API e falha se `frontend/src/api/schema.gerado.ts` estiver desatualizado.
-  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado.
+  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit.
 - As imagens de produção, o backup e a retomada do worker ficam para a T34.
 
 ### Contrato da API (T04)
@@ -224,6 +225,56 @@ Módulo puro em `backend/src/dominio/renderizador.ts`: sem Prisma, sem rede e se
   - `variaveis` deve passar por `esquemaVariaveis` (Zod, em `backend/src/dominio/comunicado.ts`) antes de chegar ao renderizador, como o `ComunicadoService` já faz ao montar o detalhe. O renderizador confia no tipo: se `prazo` não for string, o trim lançaria `TypeError`.
   - `validarDisparo` com `alunos: []` devolve `ok:true`. O caso "0 destinatários" é responsabilidade da T16.
 - **Para a T17:** o worker chama `renderizar` por envio. `ok:false` (por exemplo, o cadastro do aluno mudou depois do disparo) vira `falha` naquele envio, sem derrubar o lote.
+
+### CanalEnvio e EmailCanal (T15)
+
+Código em `backend/src/canais/`: a porta (`canal-envio.ts`, com os tipos descritos na seção 5), o `RegistryCanais` e o `EmailCanal`. Não há rota nova. A T08 (confirmação de e-mail, pela API) e a T17 (worker) são os primeiros consumidores: cada processo monta `new RegistryCanais({ email: new EmailCanal(lerConfigEmail()) })`. Hoje, a API e o worker só validam a configuração na subida.
+
+- **SMTP genérico** com Nodemailer 10.6.2, que já traz os tipos. Trocar de provedor, ou passar a usar os dados do TI da Fatec, é trocar variáveis, sem mudar código ([ADR 0006](adr/0006-remetente-email.md)). Cada envio abre uma conexão, sem pool; se o volume da T17 pedir, o pool entra dentro do `EmailCanal`.
+- **Mensagem:** só texto puro, então não há HTML a escapar. Um único destinatário por envio. Caracteres de controle e quebras de linha do assunto viram espaço, para não injetar cabeçalhos. Destino inválido, ou mensagem sem assunto ou corpo, nem chega ao SMTP.
+- **Falhas (critério 2):**
+
+  | Situação | `codigo` | `temporario` |
+  |---|---|---|
+  | E-mail do destino inválido | `destino_invalido` | não |
+  | Sem assunto ou corpo, ou mensagem que o servidor não comporta | `mensagem_invalida` | não |
+  | Autenticação recusada | `autenticacao_recusada` | só com resposta 4xx |
+  | TLS não oferecido, certificado inválido ou porta errada | `conexao_insegura` | sim, exceto com resposta 5xx |
+  | Conexão recusada ou derrubada, DNS | `provedor_inacessivel` | sim |
+  | Servidor mudo ou lento demais | `tempo_esgotado` | sim |
+  | Remetente, destinatário ou envio recusado | `recusado_pelo_provedor` | 4xx sim, 5xx não |
+  | Qualquer outra | `falha_inesperada` | sim |
+
+- **Sem PII nem segredo no erro:** a resposta do servidor SMTP costuma repetir o e-mail do destinatário. Dela só se aproveita o código numérico (ex.: `SMTP 550`).
+- **Tempo:** `SMTP_TIMEOUT_MS` (20 s) é o teto do envio inteiro, com um `AbortSignal`, e vale também para DNS, conexão, saudação e inatividade. Na T17, o adiamento de `proxima_tentativa` na reserva precisa ser maior que esse teto vezes os envios em sequência do lote, senão outro worker repete o envio. Um tempo esgotado depois de o servidor já ter aceitado a mensagem pode gerar duplicata na nova tentativa, dentro do *at-least-once* da seção 7.
+- **Registry:** `obter(nome)` lança `CanalNaoRegistradoError` quando não há adapter para o `canais.nome`. Quem chama converte em falha daquele envio, sem derrubar o lote. O `whatsapp` entra na T20.
+- **Ponto para a T17:** `autenticacao_recusada` definitiva atinge todos os envios do lote, e o reenvio de falhas é N2. Uma senha errada marcaria o comunicado inteiro como falha; vale rodar o `email:testar` antes de um disparo real.
+- **Configuração:** `lerConfigEmail` (`backend/src/config.ts`) valida as variáveis na subida e, no erro, cita só o nome delas. O `EmailCanal` recebe a `ConfigEmail` pronta e não lê o ambiente, então a T42 pode montá-la a partir do banco, com o ambiente como padrão.
+
+  | Variável | Uso | Vazia |
+  |---|---|---|
+  | `SMTP_HOST` | servidor SMTP | `mailpit` (captura local); obrigatória com `NODE_ENV=production` |
+  | `SMTP_SEGURANCA` | `starttls`, `tls` ou `nenhuma` | `starttls` no provedor externo; `nenhuma` no local |
+  | `SMTP_PORTA` | porta | 587, 465 ou 1025, conforme a segurança |
+  | `SMTP_USUARIO`, `SMTP_SENHA` | credenciais, as duas ou nenhuma | sem autenticação |
+  | `SMTP_TIMEOUT_MS` | teto do envio | 20000 |
+  | `EMAIL_REMETENTE` | endereço do remetente | `acif@example.com` só no SMTP local; obrigatória com provedor externo |
+  | `EMAIL_REMETENTE_NOME` | nome exibido | `ACIF Comunicados` |
+  | `EMAIL_RESPONDER_PARA` | reply-to | sem reply-to |
+
+  `SMTP_SEGURANCA=nenhuma` só é aceita em `mailpit`, `localhost` e `127.0.0.1`, porque a mensagem leva dados do aluno. O certificado do servidor é sempre verificado. Se o TI da Fatec só oferecer um relay sem TLS, isso exigirá uma decisão.
+- **Remetente neutro (critério 3):** o nome e o endereço não usam o domínio `@fatec.sp.gov.br`. Quando os dados do TI chegarem, mudam só as variáveis.
+
+**Captura local não é envio real.** Sem `SMTP_*` no `.env`, os e-mails vão para o Mailpit do compose (v1.34.1, versão fixada), que os mostra em `http://127.0.0.1:8025`, não entrega a ninguém e os perde quando o container é recriado. Ele serve ao desenvolvimento, à T08, à T24 e ao CI, sem internet. A API avisa no log quando está nesse modo. Os testes unitários nem dependem dele: usam um SMTP falso em `backend/test/apoio/smtp-falso.ts`.
+
+**Verificação real (critério 1, pendente em 02/12/2026: falta a conta no provedor).** Passos para o aluno:
+
+1. Criar a conta num provedor com SMTP (a seção 2 cita Brevo, Resend e SendGrid), verificar nele o remetente neutro e gerar a credencial SMTP. Confirmar no painel do provedor o host, a porta e os limites do plano.
+2. Criar o `.env` na raiz (`cp .env.example .env`; o Git o ignora) e preencher `SMTP_HOST`, `SMTP_USUARIO`, `SMTP_SENHA` e `EMAIL_REMETENTE` e, se preciso, `SMTP_PORTA`, `SMTP_SEGURANCA` e `EMAIL_RESPONDER_PARA`.
+3. Recriar os containers com as novas variáveis: `docker compose up -d --wait`.
+4. Enviar para uma conta de teste própria: `docker compose exec api npm run -s email:testar -w backend -- <destino>`. A saída é `ok` ou o erro tratado. Se ela disser "SMTP local de captura", as variáveis não foram lidas e o teste não vale.
+5. `ok` significa que o provedor aceitou a mensagem, não que ela chegou. Abrir a conta de teste e conferir a caixa de entrada **e o spam** (R07). Registrar no PR a data, o provedor, onde a mensagem caiu e um print com os endereços cobertos.
+6. Repetir com uma senha errada de propósito e conferir que aparece `autenticacao_recusada`.
 
 ## 4. Modelo de dados
 
@@ -358,6 +409,28 @@ interface CanalEnvio {
 }
 // registry: { email: new EmailCanal(cfg), whatsapp: new WhatsAppCanal(provider) }
 ```
+
+Os tipos da porta, definidos na T15 (`backend/src/canais/canal-envio.ts`):
+
+```ts
+interface DestinoAluno {
+  email: string;
+  telefone: string | null; // alunos.telefone é opcional
+}
+
+interface MensagemRenderizada {
+  assunto: string | null; // null nos canais sem assunto
+  corpo: string;
+}
+
+type ResultadoEnvio =
+  | { ok: true; id_externo: string | null } // envios.id_externo
+  | { ok: false; codigo: CodigoErroEnvio; mensagem: string; temporario: boolean };
+```
+
+- **`DestinoAluno`** tem só os contatos. Nome, RA e curso não chegam ao canal, porque o texto já vem renderizado.
+- **`enviar` nunca lança.** `mensagem` é um texto do próprio ACIF, sem dado de aluno nem segredo, pronto para `envios.mensagem_erro`. `temporario` diz à T17 se vale tentar de novo.
+- **`CodigoErroEnvio`:** `destino_invalido`, `mensagem_invalida`, `autenticacao_recusada`, `conexao_insegura`, `provedor_inacessivel`, `tempo_esgotado`, `recusado_pelo_provedor` e `falha_inesperada`. Valem para todos os canais.
 
 Um canal novo exige 1 classe, 1 linha no registry e 1 versão de tom.
 

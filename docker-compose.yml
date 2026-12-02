@@ -17,6 +17,19 @@ x-node: &node
 x-db-env: &db-env
   DATABASE_URL: postgresql://${POSTGRES_USER:-acif}:${POSTGRES_PASSWORD:-acif_dev}@db:5432/${POSTGRES_DB:-acif}
 
+# E-mail (T15): api e worker. Sem .env, vai para o mailpit, que só captura (não é envio real).
+# Variável vazia = padrão do backend/src/config.ts.
+x-email-env: &email-env
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORTA: ${SMTP_PORTA:-}
+  SMTP_SEGURANCA: ${SMTP_SEGURANCA:-}
+  SMTP_USUARIO: ${SMTP_USUARIO:-}
+  SMTP_SENHA: ${SMTP_SENHA:-}
+  SMTP_TIMEOUT_MS: ${SMTP_TIMEOUT_MS:-}
+  EMAIL_REMETENTE: ${EMAIL_REMETENTE:-}
+  EMAIL_REMETENTE_NOME: ${EMAIL_REMETENTE_NOME:-}
+  EMAIL_RESPONDER_PARA: ${EMAIL_RESPONDER_PARA:-}
+
 services:
   db:
     image: postgres:18-alpine
@@ -62,11 +75,21 @@ services:
       db:
         condition: service_healthy
 
+  # SMTP de captura para desenvolvimento e CI sem internet: guarda as mensagens só dentro do container
+  # e as mostra em http://127.0.0.1:8025. Não entrega nada a ninguém. A porta SMTP (1025) só existe na
+  # rede do compose. api e worker não dependem dele: provedor fora do ar é falha de envio, não de subida.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    environment:
+      MP_DISABLE_VERSION_CHECK: 'true'
+    ports:
+      - '127.0.0.1:${MAILPIT_HOST_PORT:-8025}:8025'
+
   api:
     <<: *node
     command: ['npm', 'run', 'dev', '-w', 'backend']
     environment:
-      <<: *db-env
+      <<: [*db-env, *email-env]
       API_PORT: '3333'
       API_HOST: 0.0.0.0
       NODE_ENV: development
@@ -100,7 +123,7 @@ services:
     <<: *node
     command: ['npm', 'run', 'worker:dev', '-w', 'backend']
     environment:
-      <<: *db-env
+      <<: [*db-env, *email-env]
       WORKER_INTERVALO_MS: ${WORKER_INTERVALO_MS:-5000}
     restart: unless-stopped
     depends_on:

@@ -272,8 +272,8 @@ tasks:
       - "E-mail real chega em conta de teste"
       - "Erro do provedor vira ok:false"
       - "Funciona com remetente neutro enquanto os dados do TI da Fatec não chegam"
-    status: todo
-    branch: null
+    status: in_progress
+    branch: task/T15-canal-email
     pr: null
     concluida_em: null
   - id: T16

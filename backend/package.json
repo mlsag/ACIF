@@ -17,7 +17,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
-    "db:status": "prisma migrate status"
+    "db:status": "prisma migrate status",
+    "email:testar": "tsx scripts/testar-email.ts"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.5",
@@ -27,6 +28,7 @@
     "@prisma/client": "7.10.1",
     "argon2": "0.45.2",
     "fastify": "5.12.8",
+    "nodemailer": "10.6.2",
     "zod": "4.6.7"
   },
   "devDependencies": {

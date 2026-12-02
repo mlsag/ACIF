@@ -127,6 +127,13 @@ jobs:
           echo "bloquear: $bloquear"; test "$bloquear" = "200"
           caiu=$(status -b "$docente" "$api/auth/me")
           echo "/auth/me do docente bloqueado: $caiu"; test "$caiu" = "401"
+      - name: E-mail até o SMTP de captura (T15)
+        # Mailpit local: prova a ligação api -> EmailCanal -> SMTP sem internet. Não é envio real.
+        run: |
+          docker compose exec -T api npm run -s email:testar -w backend -- aluno.sintetico@example.com
+          curl -fsS http://127.0.0.1:8025/api/v1/messages | jq -e '.total == 1
+            and .messages[0].To[0].Address == "aluno.sintetico@example.com"
+            and .messages[0].From.Address == "acif@example.com"'
       - run: curl -fsS http://127.0.0.1:5173/ | grep -i '<title>ACIF</title>'
       - name: Worker emitiu heartbeat
         run: |
