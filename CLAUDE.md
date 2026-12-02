@@ -92,14 +92,13 @@ Só por `/mudanca-contrato`. Vale para `schema.prisma`, `openapi.yaml` e as inte
 
 ## Comandos do projeto
 
-
 Não há Node instalado na máquina: o npm roda dentro do container `node:26-slim`, e todo comando Docker usa o contexto `default` por variável. Não rode `docker context use` nem altere `~/.docker`.
 
 ```bash
 export DOCKER_CONTEXT=default            # em cada shell (o contexto ativo, desktop-linux, pode estar parado)
 alias dnpm='docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/app -w /app node:26-slim npm'
 
-# Subir e derrubar o ambiente (db, api :3333, worker, web :5173; .env é opcional, ver .env.example)
+# Subir e derrubar o ambiente (db, api :3333, worker, web :5173, mailpit :8025; .env é opcional, ver .env.example)
 docker compose up -d --build --wait
 docker compose down -v                   # -v apaga o banco local
 docker compose up -d --build --wait -V   # após mudar dependências (recria os volumes de node_modules)
@@ -113,6 +112,9 @@ dnpm test
 dnpm run build
 dnpm run lint:api                        # só o lint do openapi.yaml (Redocly; já roda no lint)
 dnpm run gerar:api -w frontend           # tipos do openapi.yaml em frontend/src/api/schema.gerado.ts (versionado)
+
+# E-mail de teste (T15): sem SMTP_* no .env, cai no mailpit, que só captura e NÃO é envio real
+docker compose exec api npm run -s email:testar -w backend -- <destino>
 
 # Validar o workflow do CI
 docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:latest

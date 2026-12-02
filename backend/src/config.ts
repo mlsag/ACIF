@@ -15,6 +15,18 @@ export interface ConfigAuth {
   usandoSegredoDev: boolean;
 }
 
+/** Variáveis vazias contam como ausentes (o docker-compose.yml repassa as não definidas como ""). */
+function semVazias(env: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(env).filter((par): par is [string, string] => Boolean(par[1])),
+  );
+}
+
+/** Só os nomes das variáveis: nunca o valor (pode ser um segredo). */
+function nomesInvalidos(erro: z.ZodError): string {
+  return [...new Set(erro.issues.map((i) => i.path.join('.')))].join(', ');
+}
+
 const booleano = z.enum(['true', 'false']).transform((v) => v === 'true');
 
 const esquemaEnv = z.object({
@@ -28,14 +40,9 @@ const esquemaEnv = z.object({
 
 /** Lê e valida a configuração de auth. Variáveis vazias contam como ausentes. */
 export function lerConfigAuth(env: NodeJS.ProcessEnv = process.env): ConfigAuth {
-  const limpo = Object.fromEntries(
-    Object.entries(env).filter(([, v]) => v !== undefined && v !== ''),
-  );
-  const resultado = esquemaEnv.safeParse(limpo);
+  const resultado = esquemaEnv.safeParse(semVazias(env));
   if (!resultado.success) {
-    // Só os nomes das variáveis: nunca o valor (pode ser o segredo).
-    const nomes = resultado.error.issues.map((i) => i.path.join('.')).join(', ');
-    throw new Error(`configuração de auth inválida: ${nomes}`);
+    throw new Error(`configuração de auth inválida: ${nomesInvalidos(resultado.error)}`);
   }
   const dados = resultado.data;
   const producao = dados.NODE_ENV === 'production';
@@ -58,5 +65,108 @@ export function lerConfigAuth(env: NodeJS.ProcessEnv = process.env): ConfigAuth 
     loginRateLimitMax: dados.LOGIN_RATE_LIMIT_MAX,
     cadastroRateLimitMax: dados.CADASTRO_RATE_LIMIT_MAX,
     usandoSegredoDev: jwtSecret === JWT_SECRET_DEV,
+  };
+}
+
+/**
+ * Como a conexão SMTP é protegida: `starttls` (porta 587), `tls` (TLS desde o início, porta 465) ou
+ * `nenhuma`, aceita só no SMTP de captura local, porque a mensagem leva dados do aluno.
+ */
+export const SEGURANCAS_SMTP = ['starttls', 'tls', 'nenhuma'] as const;
+export type SegurancaSmtp = (typeof SEGURANCAS_SMTP)[number];
+
+const PORTA_PADRAO: Record<SegurancaSmtp, number> = { starttls: 587, tls: 465, nenhuma: 1025 };
+
+/** Serviço `mailpit` do docker-compose.yml. */
+const HOST_CAPTURA = 'mailpit';
+const HOSTS_LOCAIS = [HOST_CAPTURA, 'localhost', '127.0.0.1'];
+
+/** Configuração do EmailCanal. Não depende do ambiente: a T42 poderá montá-la a partir do banco. */
+export interface ConfigEmail {
+  host: string;
+  porta: number;
+  seguranca: SegurancaSmtp;
+  credenciais: { usuario: string; senha: string } | null;
+  remetente: string;
+  remetenteNome: string;
+  responderPara: string | null;
+  /** Teto de um envio, da conexão à resposta final. */
+  timeoutMs: number;
+}
+
+export interface ConfigEmailAmbiente extends ConfigEmail {
+  /** true: o SMTP é local e só captura, nenhuma mensagem chega a um destinatário real. */
+  capturaLocal: boolean;
+}
+
+const enderecoEmail = z.string().trim().max(254).pipe(z.email());
+
+const esquemaEnvEmail = z.object({
+  NODE_ENV: z.string().optional(),
+  // Só o nome ou IP: URL ou host:porta falharia apenas no envio, como se o provedor estivesse fora.
+  SMTP_HOST: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9.-]+$/)
+    .optional(),
+  SMTP_PORTA: z.coerce.number().int().min(1).max(65535).optional(),
+  SMTP_SEGURANCA: z.enum(SEGURANCAS_SMTP).optional(),
+  SMTP_USUARIO: z.string().trim().min(1).optional(),
+  SMTP_SENHA: z.string().optional(),
+  SMTP_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(20_000),
+  EMAIL_REMETENTE: enderecoEmail.optional(),
+  EMAIL_REMETENTE_NOME: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^\P{Cc}*$/u)
+    .default('ACIF Comunicados'),
+  EMAIL_RESPONDER_PARA: enderecoEmail.optional(),
+});
+
+/**
+ * Lê e valida a configuração de e-mail. Sem variáveis, usa o SMTP de captura do compose com um
+ * remetente neutro (ADR 0006). Com um SMTP externo, o remetente é obrigatório e a conexão é cifrada.
+ */
+export function lerConfigEmail(env: NodeJS.ProcessEnv = process.env): ConfigEmailAmbiente {
+  const resultado = esquemaEnvEmail.safeParse(semVazias(env));
+  if (!resultado.success) {
+    throw new Error(`configuração de e-mail inválida: ${nomesInvalidos(resultado.error)}`);
+  }
+  const dados = resultado.data;
+
+  if (!dados.SMTP_HOST && dados.NODE_ENV === 'production') {
+    throw new Error('SMTP_HOST é obrigatório em produção');
+  }
+  const host = dados.SMTP_HOST ?? HOST_CAPTURA;
+  const capturaLocal = HOSTS_LOCAIS.includes(host);
+  // A 465 é TLS desde o início: com STARTTLS, a conexão ficaria muda até esgotar o tempo.
+  const padrao = dados.SMTP_PORTA === 465 ? 'tls' : capturaLocal ? 'nenhuma' : 'starttls';
+  const seguranca = dados.SMTP_SEGURANCA ?? padrao;
+
+  if (!capturaLocal && seguranca === 'nenhuma') {
+    throw new Error('SMTP_SEGURANCA=nenhuma só é aceita no SMTP local');
+  }
+  if (!capturaLocal && !dados.EMAIL_REMETENTE) {
+    throw new Error('EMAIL_REMETENTE é obrigatório quando SMTP_HOST é um provedor externo');
+  }
+  if (Boolean(dados.SMTP_USUARIO) !== Boolean(dados.SMTP_SENHA)) {
+    throw new Error('SMTP_USUARIO e SMTP_SENHA precisam ser definidos juntos');
+  }
+
+  return {
+    host,
+    porta: dados.SMTP_PORTA ?? PORTA_PADRAO[seguranca],
+    seguranca,
+    credenciais:
+      dados.SMTP_USUARIO && dados.SMTP_SENHA
+        ? { usuario: dados.SMTP_USUARIO, senha: dados.SMTP_SENHA }
+        : null,
+    remetente: dados.EMAIL_REMETENTE ?? 'acif@example.com',
+    remetenteNome: dados.EMAIL_REMETENTE_NOME,
+    responderPara: dados.EMAIL_RESPONDER_PARA ?? null,
+    timeoutMs: dados.SMTP_TIMEOUT_MS,
+    capturaLocal,
   };
 }
