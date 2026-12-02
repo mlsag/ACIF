@@ -247,7 +247,15 @@ describe('critério 3: o aluno só fica ativo após confirmar o e-mail', () => {
       .get('/alunos/confirmacao')
       .query({ token: canal.ultimoToken() });
     expect(resposta.status).toBe(404);
+    expect(resposta.body).toEqual({ erro: 'nao_encontrado', mensagem: 'Não encontrado.' });
     expect(repo.porRa('SINT0801').ativo).toBe(false);
+    // O log da rota inexistente não pode levar a query, que aqui tem um token válido.
+    expect(linhasLog.join('')).toContain('/alunos/confirmacao');
+    expect(linhasLog.join('')).not.toContain(canal.ultimoToken().split('.')[1]!);
+  });
+
+  it('a chave da confirmação não é o próprio JWT_SECRET', () => {
+    expect(derivarChaveConfirmacao(JWT_SECRET).equals(Buffer.from(JWT_SECRET))).toBe(false);
   });
 });
 

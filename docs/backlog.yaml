@@ -179,7 +179,7 @@ tasks:
       - "Sem consentimento não cadastra"
       - "RA ou e-mail duplicado é rejeitado"
       - "Aluno só fica ativo após confirmar o e-mail"
-    status: in_progress
+    status: review
     branch: task/T08-cadastro-aluno
     pr: null
     concluida_em: null

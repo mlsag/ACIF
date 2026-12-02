@@ -48,6 +48,13 @@ const camposConfirmacao = {
   email_confirmado_em: true,
 } as const;
 
+/** Tentativas da transação do cadastro quando o PostgreSQL a desfaz por deadlock (P2034). */
+const MAX_TENTATIVAS = 5;
+
+function codigoPrisma(erro: unknown): string | undefined {
+  return erro instanceof Prisma.PrismaClientKnownRequestError ? erro.code : undefined;
+}
+
 export class PrismaAlunoRepository implements AlunoRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -56,46 +63,56 @@ export class PrismaAlunoRepository implements AlunoRepository {
     agora: Date,
     vencidosAntesDe: Date,
   ): Promise<AlunoConfirmacao | 'duplicado'> {
-    try {
-      const [, criado] = await this.prisma.$transaction([
-        // Pendente nunca tem envios, então a FK de `envios` não impede a exclusão.
-        this.prisma.aluno.deleteMany({
-          where: {
-            email_confirmado_em: null,
-            OR: [
-              { ra: dados.ra },
-              { email: dados.email },
-              { data_cadastro: { lt: vencidosAntesDe } },
-            ],
-          },
-        }),
-        this.prisma.aluno.create({
-          data: {
-            ra: dados.ra,
-            nome: dados.nome,
-            email: dados.email,
-            telefone: dados.telefone,
-            curso: dados.curso,
-            turma: null,
-            periodo: dados.periodo,
-            termo: dados.termo,
-            // Explícito: o padrão da coluna é true.
-            ativo: false,
-            data_cadastro: agora,
-            consentimento_lgpd_em: agora,
-            email_confirmado_em: null,
-          },
-          select: camposConfirmacao,
-        }),
-      ]);
-      return criado;
-    } catch (erro) {
-      // Chave única de RA ou de e-mail: o rollback devolve os pendentes descartados acima.
-      if (erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2002') {
-        return 'duplicado';
+    for (let tentativa = 1; ; tentativa += 1) {
+      try {
+        return await this.substituirPendente(dados, agora, vencidosAntesDe);
+      } catch (erro) {
+        const codigo = codigoPrisma(erro);
+        // Chave única de RA ou de e-mail: o rollback devolve os pendentes descartados.
+        if (codigo === 'P2002') return 'duplicado';
+        // Cadastros simultâneos com RA e e-mail cruzados podem travar um ao outro: repete.
+        if (codigo !== 'P2034' || tentativa === MAX_TENTATIVAS) throw erro;
       }
-      throw erro;
     }
+  }
+
+  private async substituirPendente(
+    dados: NovoAluno,
+    agora: Date,
+    vencidosAntesDe: Date,
+  ): Promise<AlunoConfirmacao> {
+    const [, criado] = await this.prisma.$transaction([
+      // Pendente nunca tem envios, então a FK de `envios` não impede a exclusão.
+      this.prisma.aluno.deleteMany({
+        where: {
+          email_confirmado_em: null,
+          OR: [
+            { ra: dados.ra },
+            { email: dados.email },
+            { data_cadastro: { lt: vencidosAntesDe } },
+          ],
+        },
+      }),
+      this.prisma.aluno.create({
+        data: {
+          ra: dados.ra,
+          nome: dados.nome,
+          email: dados.email,
+          telefone: dados.telefone,
+          curso: dados.curso,
+          turma: null,
+          periodo: dados.periodo,
+          termo: dados.termo,
+          // Explícito: o padrão da coluna é true.
+          ativo: false,
+          data_cadastro: agora,
+          consentimento_lgpd_em: agora,
+          email_confirmado_em: null,
+        },
+        select: camposConfirmacao,
+      }),
+    ]);
+    return criado;
   }
 
   buscarParaConfirmacao(id: number): Promise<AlunoConfirmacao | null> {

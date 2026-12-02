@@ -12,8 +12,8 @@ info:
     API do ACIF. Sessão em cookie httpOnly `acif_sessao` (JWT HS256, 8h), aceito só no cookie.
 
     - Erros das operações no formato `{ erro, mensagem }`, sem detalhar o campo inválido nem ecoar
-      dados da requisição. Exceção: rota inexistente e URL malformada são respondidas pelo Fastify,
-      com o formato dele (`{ statusCode, error, message }`).
+      dados da requisição. Rota inexistente dá 404 `nao_encontrado` e URL malformada dá 400
+      `requisicao_invalida`, no mesmo formato.
     - Credenciais e dados de cadastro só no corpo JSON. A query leva filtros e paginação; o log da
       API guarda a URL sem a query string.
     - Textos passam por trim antes da validação: os limites valem para o texto já sem espaços nas

@@ -196,6 +196,28 @@ describe.skipIf(!URL_TESTE)('alunos com banco real', () => {
       expect(await nossos()).toMatchObject([{ email: email('certo'), ativo: true }]);
     });
 
+    it('pendente com o mesmo e-mail e outro RA (RA digitado errado) também é substituído', async () => {
+      await cadastrar('ERRADO', 'mesmo');
+      const antigo = canal.ultimoToken();
+      expect((await cadastrar('CERTO', 'mesmo')).status).toBe(202);
+      expect(await nossos()).toMatchObject([{ ra: ra('CERTO'), email: email('mesmo') }]);
+      expect((await confirmar(antigo)).status).toBe(422);
+      expect((await confirmar(canal.ultimoToken())).status).toBe(200);
+    });
+
+    it('cadastros simultâneos com RA e e-mail cruzados: nenhum 500, mesmo com deadlock no banco', async () => {
+      const status: number[] = [];
+      for (let rodada = 0; rodada < 25; rodada += 1) {
+        const respostas = await Promise.all(
+          Array.from({ length: 16 }, (_, i) =>
+            cadastrar(`X${(i * 7 + rodada) % 4}`, `x${(i * 3 + (i >> 2) + rodada) % 4}`),
+          ),
+        );
+        status.push(...respostas.map((r) => r.status));
+      }
+      expect(status.filter((s) => s !== 202 && s !== 409)).toEqual([]);
+    }, 60_000);
+
     it('RA de um pendente com e-mail de um confirmado: 409, e o rollback preserva o pendente', async () => {
       await criarConfirmado('CONF', 'conf');
       await cadastrar('PEND', 'pend');
@@ -224,6 +246,23 @@ describe.skipIf(!URL_TESTE)('alunos com banco real', () => {
       expect(confirmacoes.filter((r) => r.status === 200)).toHaveLength(1);
       expect(await nossos()).toMatchObject([{ ativo: true }]);
     });
+  });
+
+  it('confirmarEmail só altera um pendente com a mesma data de cadastro', async () => {
+    const repositorio = new PrismaAlunoRepository(prisma);
+    const { aluno } = await criarConfirmado('DIR', 'dir');
+    await prisma.aluno.update({ where: { id: aluno.id }, data: { ativo: false } });
+    expect(await repositorio.confirmarEmail(aluno.id, aluno.data_cadastro, new Date())).toBe(false);
+    expect(await nossos()).toEqual([{ ...aluno, ativo: false }]);
+
+    await cadastrar('PEN', 'pen');
+    const pendente = (await nossos()).find((a) => a.ra === ra('PEN'))!;
+    const outraData = new Date(pendente.data_cadastro.getTime() + 1);
+    expect(await repositorio.confirmarEmail(pendente.id, outraData, new Date())).toBe(false);
+  });
+
+  it('token com id acima do limite do banco: 422, sem erro interno', async () => {
+    expect((await confirmar(`2147483648.${'A'.repeat(43)}`)).status).toBe(422);
   });
 
   it('cliques simultâneos no mesmo link: todos 200 e uma só data', async () => {

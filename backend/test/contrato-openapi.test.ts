@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { RegistryCanais } from '../src/canais/registry-canais.js';
 import type { ConfigAuth } from '../src/config.js';
+import { CURSOS, PERIODOS, TERMOS } from '../src/dominio/valores.js';
 import { AlunoService } from '../src/services/aluno-service.js';
 import { AuthService } from '../src/services/auth-service.js';
 import { ComunicadoService } from '../src/services/comunicado-service.js';
@@ -17,7 +18,7 @@ import { AlunoRepositoryMemoria } from './apoio/aluno-repository-memoria.js';
 import { CanalEmailFalso } from './apoio/canal-falso.js';
 import { CanalRepositoryMemoria } from './apoio/canal-repository-memoria.js';
 import { ComunicadoRepositoryMemoria } from './apoio/comunicado-repository-memoria.js';
-import { exigeSessao, operacoesImplementadas, validarResposta } from './apoio/contrato.js';
+import { exigeSessao, operacoesImplementadas, spec, validarResposta } from './apoio/contrato.js';
 import { UsuarioRepositoryMemoria } from './apoio/usuario-repository-memoria.js';
 
 const TIMEOUT = 30_000;
@@ -394,6 +395,13 @@ describe('Contrato openapi.yaml x rotas reais (T04)', () => {
     },
     TIMEOUT,
   );
+
+  it('as listas de curso, período e termo são as mesmas no código e no spec', () => {
+    const { schemas } = spec.components as { schemas: Record<string, { enum?: string[] }> };
+    expect(schemas.Curso!.enum).toEqual([...CURSOS]);
+    expect(schemas.Periodo!.enum).toEqual([...PERIODOS]);
+    expect(schemas.Termo!.enum).toEqual([...TERMOS]);
+  });
 
   it('toda operação implementada foi exercitada', () => {
     expect([...exercitadas].sort()).toEqual(operacoesImplementadas());
