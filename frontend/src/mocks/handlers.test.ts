@@ -124,6 +124,20 @@ describe('Mocks MSW x openapi.yaml (T04)', () => {
     expect(achados.data).toMatchObject({ itens: [{ ra: 'SINT0010' }], total: 1 });
   });
 
+  it('prévia de destinatários responde conforme o contrato', async () => {
+    const previa = '/destinatarios/previa' as const;
+    const contagem = await cliente.POST(previa, {
+      body: { filtro_destinatarios: null, canais: ['email', 'whatsapp'] },
+    });
+    conferir('POST', previa, contagem, 200);
+    expect(contagem.data).toEqual({ total: 2, por_canal: { email: 2, whatsapp: 0 } });
+    const soWhatsapp = await cliente.POST(previa, {
+      body: { filtro_destinatarios: { termo: ['4'] }, canais: ['whatsapp'] },
+    });
+    conferir('POST', previa, soWhatsapp, 200);
+    expect(soWhatsapp.data).toEqual({ total: 0, por_canal: { whatsapp: 0 } });
+  });
+
   it('comunicados respondem conforme o contrato', async () => {
     conferir(
       'POST',

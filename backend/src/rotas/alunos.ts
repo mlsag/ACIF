@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { ConfigAlunos } from '../config.js';
 import { esquemaFiltroTurma } from '../dominio/comunicado.js';
+import { esquemaCelular, esquemaEmail } from '../dominio/contato.js';
 import { CURSOS, PERIODOS, TERMOS } from '../dominio/valores.js';
 import type { AlunoService } from '../services/aluno-service.js';
 import { RESPOSTA_CORPO_INVALIDO } from './auth.js';
@@ -24,13 +25,9 @@ export const esquemaCadastroAluno = z.strictObject({
     .min(2)
     .max(120)
     .regex(/^\P{Cc}*$/u),
-  email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
-  // Celular brasileiro em E.164. Opcional: sem ele, o aluno recebe só por e-mail.
-  telefone: z
-    .string()
-    .regex(/^\+55[1-9][1-9]9\d{8}$/)
-    .nullish()
-    .transform((v) => v ?? null),
+  email: z.string().trim().toLowerCase().pipe(esquemaEmail),
+  // Opcional: sem ele, o aluno recebe só por e-mail.
+  telefone: esquemaCelular.nullish().transform((v) => v ?? null),
   curso: z.enum(CURSOS),
   periodo: z.enum(PERIODOS),
   termo: z.enum(TERMOS),
@@ -40,11 +37,9 @@ export const esquemaCadastroAluno = z.strictObject({
 
 const esquemaConfirmacao = z.strictObject({ token: z.string().min(1).max(200) });
 
-/** Sem caracteres de controle: um `\0` daria erro interno no banco. */
 const esquemaBuscaAlunos = z.strictObject({
-  filtro: esquemaFiltroTurma
-    .refine((filtro) => !/\p{Cc}/u.test(Object.values(filtro).flat().join('')))
-    .nullish(),
+  filtro: esquemaFiltroTurma.nullish(),
+  // Sem caracteres de controle: um `\0` daria erro interno no banco.
   busca: z
     .string()
     .trim()

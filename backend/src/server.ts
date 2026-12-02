@@ -10,6 +10,7 @@ import { PrismaUsuarioRepository } from './repositories/usuario-repository.js';
 import { AlunoService } from './services/aluno-service.js';
 import { AuthService } from './services/auth-service.js';
 import { ComunicadoService } from './services/comunicado-service.js';
+import { DestinatarioService } from './services/destinatario-service.js';
 import { DocenteService } from './services/docente-service.js';
 
 const porta = Number(process.env.API_PORT ?? 3333);
@@ -24,12 +25,15 @@ const usuarioRepository = new PrismaUsuarioRepository(prisma);
 const authService = new AuthService(usuarioRepository);
 await authService.aquecer();
 
+const alunoRepository = new PrismaAlunoRepository(prisma);
+const canalRepository = new PrismaCanalRepository(prisma);
+
 const comunicadoService = new ComunicadoService(
   new PrismaComunicadoRepository(prisma),
-  new PrismaCanalRepository(prisma),
+  canalRepository,
 );
 
-const alunoService = new AlunoService(new PrismaAlunoRepository(prisma), canais, {
+const alunoService = new AlunoService(alunoRepository, canais, {
   jwtSecret: config.jwtSecret,
   appUrl: configAlunos.appUrl,
 });
@@ -40,6 +44,9 @@ const app = buildApp({
   comunicados: { comunicadoService },
   docentes: { docenteService: new DocenteService(usuarioRepository) },
   alunos: { config: configAlunos, alunoService },
+  destinatarios: {
+    destinatarioService: new DestinatarioService(alunoRepository, canalRepository),
+  },
 });
 
 if (config.usandoSegredoDev) {

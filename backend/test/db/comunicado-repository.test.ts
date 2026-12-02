@@ -137,6 +137,18 @@ describe.skipIf(!URL_TESTE)('comunicados com banco real', () => {
     expect((await repo.buscar(idA, completo.id))?.variaveis).toBeNull();
   });
 
+  it('filtro antigo com valor fora das listas, gravado direto no banco, é lido sem perder o valor', async () => {
+    const antigo = { periodo: ['Noite'] };
+    const { id } = await prisma.comunicado.create({
+      data: { id_usuario: idA, titulo: 'Antigo', filtro_destinatarios: antigo },
+    });
+    const service = new ComunicadoService(repo, new PrismaCanalRepository(prisma));
+    expect(await service.obter(idA, id)).toMatchObject({
+      ok: true,
+      valor: { filtro_destinatarios: antigo },
+    });
+  });
+
   it('critério 2: buscar, atualizar e excluir filtram pelo dono na consulta', async () => {
     const deA = await repo.criar(idA, { titulo: 'De A' });
 

@@ -1,3 +1,5 @@
+import type { FiltroGravado } from '../../src/dominio/comunicado.js';
+import type { AlunoComContato } from '../../src/dominio/destinatarios.js';
 import {
   normalizarTexto,
   palavrasDaBusca,
@@ -71,11 +73,7 @@ export class AlunoRepositoryMemoria implements AlunoRepository {
     return true;
   }
 
-  async buscar(
-    { filtro, busca }: CriteriosBusca,
-    pular: number,
-    quantidade: number,
-  ): Promise<PaginaAlunosRegistros> {
+  private ativos(filtro: FiltroGravado | null): AlunoMemoria[] {
     const casaFiltro = (a: AlunoMemoria) => {
       if (!filtro) return true;
       if ('ids_alunos' in filtro) return filtro.ids_alunos.includes(a.id);
@@ -84,9 +82,31 @@ export class AlunoRepositoryMemoria implements AlunoRepository {
         return !valores?.length || valores.includes(a[campo] ?? '');
       });
     };
+    return [...this.alunos.values()].filter(
+      (a) => a.ativo && a.email_confirmado_em && casaFiltro(a),
+    );
+  }
+
+  async listarDestinatarios(filtro: FiltroGravado | null): Promise<AlunoComContato[]> {
+    return this.ativos(filtro)
+      .sort((a, b) => a.id - b.id)
+      .map(({ id, nome, curso, termo, email, telefone }) => ({
+        id,
+        nome,
+        curso,
+        termo,
+        email,
+        telefone,
+      }));
+  }
+
+  async buscar(
+    { filtro, busca }: CriteriosBusca,
+    pular: number,
+    quantidade: number,
+  ): Promise<PaginaAlunosRegistros> {
     const palavras = palavrasDaBusca(busca);
-    const achados = [...this.alunos.values()]
-      .filter((a) => a.ativo && a.email_confirmado_em && casaFiltro(a))
+    const achados = this.ativos(filtro)
       .map((a) => ({ aluno: a, nome: normalizarTexto(a.nome), ra: a.ra.toLowerCase() }))
       .filter(({ nome, ra }) => palavras.every((p) => nome.includes(p) || ra.includes(p)))
       .sort((a, b) => (a.nome < b.nome ? -1 : a.nome > b.nome ? 1 : a.aluno.id - b.aluno.id));

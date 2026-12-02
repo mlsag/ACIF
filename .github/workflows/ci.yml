@@ -182,6 +182,17 @@ jobs:
           buscar '{"busca":"sintetico aluno","por_pagina":5}' | jq -e '.total == 21 and (.itens | length) == 5'
           buscar '{"filtro":{"periodo":["Matutino"]}}' | jq -e '.total == 10'
           test "$(docker compose logs api | grep -ci sintt08e2e)" = "0"
+      - name: Prévia de destinatários de ponta a ponta (T13)
+        # Sessão do admin (T06). Os 21 ativos são os 20 do seed e o da T08; nenhum tem telefone.
+        run: |
+          url=http://127.0.0.1:3333/destinatarios/previa
+          json=(-H 'Content-Type: application/json' -b "$RUNNER_TEMP/cookies.txt")
+          sem_filtro=$(curl -s -o /dev/null -w '%{http_code}' "${json[@]}" -d '{"canais":["email"]}' "$url")
+          echo "prévia sem o campo do filtro: $sem_filtro"; test "$sem_filtro" = "400"
+          curl -fsS "${json[@]}" -d '{"filtro_destinatarios":null,"canais":["email","whatsapp"]}' "$url" \
+            | jq -e '. == {total: 21, por_canal: {email: 21, whatsapp: 0}}'
+          curl -fsS "${json[@]}" -d '{"filtro_destinatarios":{"periodo":["Matutino"]},"canais":["email"]}' "$url" \
+            | jq -e '. == {total: 10, por_canal: {email: 10}}'
       - run: curl -fsS http://127.0.0.1:5173/ | grep -i '<title>ACIF</title>'
       - name: Worker emitiu heartbeat
         run: |

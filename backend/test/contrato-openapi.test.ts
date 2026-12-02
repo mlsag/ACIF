@@ -13,6 +13,7 @@ import { CURSOS, PERIODOS, TERMOS } from '../src/dominio/valores.js';
 import { AlunoService } from '../src/services/aluno-service.js';
 import { AuthService } from '../src/services/auth-service.js';
 import { ComunicadoService } from '../src/services/comunicado-service.js';
+import { DestinatarioService } from '../src/services/destinatario-service.js';
 import { DocenteService } from '../src/services/docente-service.js';
 import { AlunoRepositoryMemoria } from './apoio/aluno-repository-memoria.js';
 import { CanalEmailFalso } from './apoio/canal-falso.js';
@@ -75,6 +76,7 @@ async function criarApp(
   const comunicados = new ComunicadoRepositoryMemoria();
   const canais = new CanalRepositoryMemoria();
   const canalEmail = new CanalEmailFalso();
+  const alunos = new AlunoRepositoryMemoria();
   const appUrl = 'http://localhost:5173';
   const app = buildApp({
     auth: { config, authService: new AuthService(usuarios) },
@@ -82,12 +84,12 @@ async function criarApp(
     docentes: { docenteService: new DocenteService(usuarios) },
     alunos: {
       config: { appUrl, rateLimitMax: rateLimitAlunos },
-      alunoService: new AlunoService(
-        new AlunoRepositoryMemoria(),
-        new RegistryCanais({ email: canalEmail }),
-        { jwtSecret: config.jwtSecret, appUrl },
-      ),
+      alunoService: new AlunoService(alunos, new RegistryCanais({ email: canalEmail }), {
+        jwtSecret: config.jwtSecret,
+        appUrl,
+      }),
     },
+    destinatarios: { destinatarioService: new DestinatarioService(alunos, canais) },
   });
   await app.ready();
   return { app, comunicados, canais, canalEmail };
@@ -316,6 +318,29 @@ describe('Contrato openapi.yaml x rotas reais (T04)', () => {
         .send('<x/>');
       conferir('POST', caminho, xml, 415, true);
     }
+  });
+
+  it('destinatários: prévia', async () => {
+    const previa = '/destinatarios/previa';
+    const pedir = (pedido?: object) =>
+      request(ctx.app.server).post(previa).set('Cookie', cookieDocente).send(pedido);
+    const { example } = (
+      spec.paths as Record<
+        string,
+        { post: { requestBody: { content: Record<string, { example: object }> } } }
+      >
+    )[previa]!.post.requestBody.content['application/json']!;
+
+    conferir('POST', previa, await pedir(example), 200);
+    conferir('POST', previa, await pedir({ filtro_destinatarios: null, canais: ['email'] }), 200);
+    conferir('POST', previa, await pedir({ canais: ['email'] }), 400);
+    conferir('POST', previa, await request(ctx.app.server).post(previa).send(example), 401);
+    const xml = await pedir().set('Content-Type', 'application/xml').send('<x/>');
+    conferir('POST', previa, xml, 415, true);
+
+    ctx.canais.canais.set('whatsapp', false);
+    conferir('POST', previa, await pedir(example), 422);
+    ctx.canais.restaurar();
   });
 
   it('comunicados', async () => {

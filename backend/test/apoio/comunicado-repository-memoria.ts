@@ -25,6 +25,13 @@ export class ComunicadoRepositoryMemoria implements ComunicadoRepository {
     linha.status = status;
   }
 
+  /** Grava um filtro sem passar pela API, como um rascunho anterior às listas únicas. */
+  gravarFiltro(id: number, filtro: unknown): void {
+    const linha = this.linhas.get(id);
+    if (!linha) throw new Error(`comunicado ${id} não existe`);
+    linha.filtro_destinatarios = filtro;
+  }
+
   /** Grava um jsonb inválido, para testar a revalidação na leitura. */
   corromper(id: number, campo: 'canais' | 'filtro_destinatarios' | 'variaveis'): void {
     const linha = this.linhas.get(id);

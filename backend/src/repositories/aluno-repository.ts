@@ -1,4 +1,5 @@
-import type { FiltroDestinatarios } from '../dominio/comunicado.js';
+import type { FiltroGravado } from '../dominio/comunicado.js';
+import type { AlunoComContato } from '../dominio/destinatarios.js';
 import type { Curso, Periodo, Termo } from '../dominio/valores.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from './prisma.js';
@@ -35,7 +36,7 @@ export interface AlunoResumo {
 
 export interface CriteriosBusca {
   /** `null` não filtra. */
-  filtro: FiltroDestinatarios | null;
+  filtro: FiltroGravado | null;
   /** Trecho do nome ou do RA. Vazio não busca. */
   busca: string;
 }
@@ -69,6 +70,8 @@ export interface AlunoRepository {
     pular: number,
     quantidade: number,
   ): Promise<PaginaAlunosRegistros>;
+  /** Alunos ativos e confirmados do filtro, com os contatos, por id. `null`: todos eles. */
+  listarDestinatarios(filtro: FiltroGravado | null): Promise<AlunoComContato[]>;
 }
 
 /** Sem acento e em minúsculas. NFD separa o acento da letra; o replace o remove. */
@@ -98,7 +101,7 @@ const NOME_NORMALIZADO = Prisma.raw(
  * Única definição de quem pode receber comunicados: ativo, com o e-mail confirmado e dentro do
  * filtro. Campos combinam com E; valores de um campo, com OU; campo vazio não filtra.
  */
-export function condicaoAlunosAtivos(filtro: FiltroDestinatarios | null): Prisma.Sql {
+export function condicaoAlunosAtivos(filtro: FiltroGravado | null): Prisma.Sql {
   const partes = [Prisma.sql`ativo AND email_confirmado_em IS NOT NULL`];
   if (filtro && 'ids_alunos' in filtro) {
     partes.push(Prisma.sql`id = ANY(${filtro.ids_alunos}::int[])`);
@@ -110,6 +113,20 @@ export function condicaoAlunosAtivos(filtro: FiltroDestinatarios | null): Prisma
     if (termo?.length) partes.push(Prisma.sql`termo = ANY(${termo}::text[])`);
   }
   return Prisma.join(partes, ' AND ');
+}
+
+/**
+ * Candidatos a destinatário; `resolverDestinatarios` confere os contatos. `cliente` é o Prisma (na
+ * prévia) ou uma transação (no disparo, T16): a consulta é a mesma.
+ */
+export function listarDestinatarios(
+  cliente: Prisma.TransactionClient,
+  filtro: FiltroGravado | null,
+): Promise<AlunoComContato[]> {
+  return cliente.$queryRaw<AlunoComContato[]>`
+    SELECT id, nome, curso, termo, email, telefone FROM alunos
+    WHERE ${condicaoAlunosAtivos(filtro)}
+    ORDER BY id`;
 }
 
 const camposConfirmacao = {
@@ -223,5 +240,9 @@ export class PrismaAlunoRepository implements AlunoRepository {
         SELECT count(*)::int AS total FROM alunos WHERE ${where}`,
     ]);
     return { itens, total: contagem[0]!.total };
+  }
+
+  listarDestinatarios(filtro: FiltroGravado | null): Promise<AlunoComContato[]> {
+    return listarDestinatarios(this.prisma, filtro);
   }
 }

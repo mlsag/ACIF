@@ -1,7 +1,7 @@
 import { Prisma } from '../generated/prisma/client.js';
 import type {
   CanaisComunicado,
-  FiltroDestinatarios,
+  FiltroGravado,
   VariaveisComunicado,
 } from '../dominio/comunicado.js';
 import type { PrismaClient } from './prisma.js';
@@ -12,7 +12,7 @@ export interface DadosComunicado {
   conteudo?: string | null;
   prompt_original?: string | null;
   canais?: CanaisComunicado;
-  filtro_destinatarios?: FiltroDestinatarios | null;
+  filtro_destinatarios?: FiltroGravado | null;
   variaveis?: VariaveisComunicado | null;
 }
 

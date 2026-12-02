@@ -7,7 +7,7 @@
 openapi: 3.1.1
 info:
   title: ACIF — App de Comunicação Interna Fatec
-  version: 0.3.0
+  version: 0.4.0
   description: |
     API do ACIF. Sessão em cookie httpOnly `acif_sessao` (JWT HS256, 8h), aceito só no cookie.
 
@@ -629,15 +629,16 @@ paths:
     post:
       tags: [destinatarios]
       operationId: previaDestinatarios
-      summary: Prévia de contagem de destinatários (planejado)
+      summary: Prévia de contagem de destinatários
       description: |
-        Planejado (T13). POST para manter o filtro no corpo, fora da URL. Filtro `null` significa
-        todos os alunos ativos. Exclui inativos e alunos sem contato válido.
+        Conta quem receberia o comunicado agora, com a mesma resolução do disparo. POST para manter
+        o filtro no corpo, fora da URL; nada é alterado.
 
-        Pendente (T13): a semântica exata de `total` (proposta: alunos ativos distintos que casam
-        com o filtro) e de `por_canal` (proposta: quantos deles têm contato válido em cada canal
-        pedido).
-      x-acif-status: planejado
+        Só entram alunos ativos, com o e-mail confirmado e com contato válido em ao menos um dos
+        canais pedidos: e-mail válido para `email` e celular em E.164 para `whatsapp`. Ids
+        inexistentes ou de alunos inativos são ignorados. Filtro `null`, `{}` ou só com listas
+        vazias significa todos os alunos ativos. Canal ausente ou inativo dá 422.
+      x-acif-status: implementado
       x-acif-task: T13
       requestBody:
         required: true
@@ -645,6 +646,11 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PedidoPrevia'
+            example:
+              filtro_destinatarios:
+                curso: [Gestão Empresarial]
+                termo: ['4']
+              canais: [email, whatsapp]
       responses:
         '200':
           description: Contagem
@@ -652,12 +658,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PreviaDestinatarios'
+              example:
+                total: 3
+                por_canal:
+                  email: 3
+                  whatsapp: 1
         '400':
           $ref: '#/components/responses/RequisicaoInvalida'
         '401':
           $ref: '#/components/responses/NaoAutenticado'
+        '422':
+          $ref: '#/components/responses/CanalIndisponivel'
         '500':
           $ref: '#/components/responses/ErroInterno'
+        default:
+          $ref: '#/components/responses/OutroErroCliente'
 
   /comunicados/{id}/gerar:
     parameters:
@@ -1196,23 +1211,22 @@ components:
 
     FiltroTurma:
       type: object
-      description: Campos combinados com E; valores de um campo combinados com OU. Sem critério, vale todos os alunos ativos.
+      description: |
+        Campos combinados com E; valores de um campo combinados com OU. Sem critério, vale todos os
+        alunos ativos. `curso`, `periodo` e `termo` só aceitam os valores das listas únicas; `turma`
+        é texto livre.
       additionalProperties: false
       properties:
         curso:
           type: array
           maxItems: 50
           items:
-            type: string
-            minLength: 1
-            maxLength: 120
+            $ref: '#/components/schemas/Curso'
         periodo:
           type: array
           maxItems: 50
           items:
-            type: string
-            minLength: 1
-            maxLength: 20
+            $ref: '#/components/schemas/Periodo'
         turma:
           type: array
           maxItems: 50
@@ -1224,9 +1238,7 @@ components:
           type: array
           maxItems: 50
           items:
-            type: string
-            minLength: 1
-            maxLength: 20
+            $ref: '#/components/schemas/Termo'
     FiltroAlunos:
       type: object
       description: Aluno individual, só por id. Lista vazia é rejeitada.
@@ -1246,6 +1258,29 @@ components:
       oneOf:
         - $ref: '#/components/schemas/FiltroAlunos'
         - $ref: '#/components/schemas/FiltroTurma'
+    FiltroTurmaGravado:
+      type: object
+      description: |
+        Como FiltroTurma, mas com texto livre: um comunicado antigo pode ter um valor que saiu das
+        listas. Esse valor não casa com nenhum aluno e é recusado (400) se for enviado de novo.
+      additionalProperties: false
+      properties:
+        curso:
+          type: array
+          items:
+            type: string
+        periodo:
+          type: array
+          items:
+            type: string
+        turma:
+          type: array
+          items:
+            type: string
+        termo:
+          type: array
+          items:
+            type: string
     Variaveis:
       type: object
       description: Só `prazo`; `nome_aluno`, `curso` e `termo` vêm do cadastro do aluno na renderização.
@@ -1319,7 +1354,8 @@ components:
         filtro_destinatarios:
           description: Forma canônica (sem campos vazios nem repetições); null significa todos os alunos ativos.
           oneOf:
-            - $ref: '#/components/schemas/FiltroDestinatarios'
+            - $ref: '#/components/schemas/FiltroAlunos'
+            - $ref: '#/components/schemas/FiltroTurmaGravado'
             - type: 'null'
         variaveis:
           oneOf:
@@ -1430,6 +1466,9 @@ components:
 
     PedidoPrevia:
       type: object
+      description: |
+        Objeto estrito. Os dois campos são obrigatórios: esquecer o filtro não pode virar "todos os
+        alunos".
       required: [filtro_destinatarios, canais]
       additionalProperties: false
       properties:
@@ -1439,6 +1478,7 @@ components:
             - type: 'null'
         canais:
           type: array
+          minItems: 1
           maxItems: 2
           uniqueItems: true
           items:
@@ -1446,12 +1486,17 @@ components:
     PreviaDestinatarios:
       type: object
       required: [total, por_canal]
+      additionalProperties: false
       properties:
         total:
           type: integer
           minimum: 0
+          description: Alunos distintos que receberiam ao menos uma mensagem.
         por_canal:
           type: object
+          description: |
+            Mensagens por canal, só com os canais pedidos. A soma é o `total_envios` do disparo, se
+            nada mudar até lá.
           additionalProperties: false
           properties:
             email:
