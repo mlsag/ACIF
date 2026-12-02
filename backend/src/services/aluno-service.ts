@@ -1,5 +1,6 @@
 import type { CanalEnvio, CodigoErroEnvio, MensagemRenderizada } from '../canais/canal-envio.js';
 import type { RegistryCanais } from '../canais/registry-canais.js';
+import { normalizarFiltro, type FiltroDestinatarios } from '../dominio/comunicado.js';
 import {
   VALIDADE_CONFIRMACAO_MS,
   derivarChaveConfirmacao,
@@ -7,7 +8,7 @@ import {
   lerIdDoToken,
   tokenConfere,
 } from '../dominio/token-confirmacao.js';
-import type { AlunoRepository, NovoAluno } from '../repositories/aluno-repository.js';
+import type { AlunoRepository, AlunoResumo, NovoAluno } from '../repositories/aluno-repository.js';
 
 export type ResultadoCadastroAluno =
   | { ok: true; id: number }
@@ -23,6 +24,20 @@ export type ResultadoCadastroAluno =
 
 export type ResultadoConfirmacao =
   { ok: true; id: number; alterado: boolean } | { ok: false; erro: 'link_invalido' };
+
+export interface PedidoBuscaAlunos {
+  filtro?: FiltroDestinatarios | null | undefined;
+  busca?: string | null | undefined;
+  pagina: number;
+  por_pagina: number;
+}
+
+export interface PaginaAlunos {
+  itens: AlunoResumo[];
+  pagina: number;
+  por_pagina: number;
+  total: number;
+}
 
 export interface OpcoesAlunoService {
   jwtSecret: string;
@@ -49,7 +64,7 @@ function mensagemConfirmacao(appUrl: string, token: string): MensagemRenderizada
   };
 }
 
-/** Cadastro público de aluno e confirmação de e-mail (T08). Não conhece HTTP. */
+/** Cadastro público e confirmação de e-mail (T08) e busca de alunos (T09). Não conhece HTTP. */
 export class AlunoService {
   private readonly canalEmail: CanalEnvio;
   private readonly chave: Buffer;
@@ -108,5 +123,16 @@ export class AlunoService {
     // Outro clique confirmou, ou um novo cadastro substituiu este, entre a leitura e o UPDATE.
     const atual = await this.alunos.buscarParaConfirmacao(id);
     return atual?.email_confirmado_em ? { ok: true, id, alterado: false } : invalido;
+  }
+
+  /** Alunos que podem receber comunicados. Sem filtro e sem busca, todos eles. */
+  async buscar(pedido: PedidoBuscaAlunos): Promise<PaginaAlunos> {
+    const { pagina, por_pagina } = pedido;
+    const { itens, total } = await this.alunos.buscar(
+      { filtro: normalizarFiltro(pedido.filtro), busca: pedido.busca ?? '' },
+      (pagina - 1) * por_pagina,
+      por_pagina,
+    );
+    return { itens, pagina, por_pagina, total };
   }
 }

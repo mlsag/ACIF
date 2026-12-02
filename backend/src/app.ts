@@ -29,7 +29,7 @@ export interface OpcoesApp {
   comunicados?: { comunicadoService: ComunicadoService };
   /** Cadastro e aprovação de docentes (T07); só são registradas junto com `auth`. */
   docentes?: { docenteService: DocenteService };
-  /** Cadastro público de aluno (T08); só é registrado junto com `auth`, que traz o rate limit. */
+  /** Cadastro público (T08) e busca (T09) de alunos; só com `auth`, que traz sessão e rate limit. */
   alunos?: { config: ConfigAlunos; alunoService: AlunoService };
 }
 

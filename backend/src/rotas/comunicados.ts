@@ -11,7 +11,7 @@ import { RESPOSTA_CORPO_INVALIDO } from './auth.js';
 
 export const POR_PAGINA_PADRAO = 20;
 export const POR_PAGINA_MAX = 50;
-const PAGINA_MAX = 100_000;
+export const PAGINA_MAX = 100_000;
 
 export const RESPOSTAS_ERRO_COMUNICADO: Record<
   ErroComunicado,

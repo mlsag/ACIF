@@ -3,9 +3,10 @@
 // Sem estado entre requisições: respondem com os dados fixos de ./dados.
 
 import { createOpenApiHttp } from 'openapi-msw';
-import type { CorpoComunicado } from '../api/tipos';
+import type { BuscaAlunos, CorpoComunicado } from '../api/tipos';
 import type { paths } from '../api/tipos';
 import {
+  ALUNOS_MOCK,
   COMUNICADOS_MOCK,
   DOCENTES_MOCK,
   ERROS_MOCK,
@@ -90,6 +91,15 @@ export const handlers = [
     const { token } = await request.json();
     if (token !== TOKEN_CONFIRMACAO_MOCK) return response(422).json(ERROS_MOCK.linkInvalido);
     return response(200).json({ mensagem: 'E-mail confirmado.' });
+  }),
+
+  // Versão simples da busca: só o trecho inteiro no nome ou no RA, sem filtro nem paginação.
+  http.post('/alunos/busca', async ({ request, response }) => {
+    const texto = await request.text();
+    const corpo = texto ? (JSON.parse(texto) as BuscaAlunos) : undefined;
+    const busca = corpo?.busca?.trim().toLowerCase() ?? '';
+    const itens = ALUNOS_MOCK.filter((a) => `${a.nome}\n${a.ra}`.toLowerCase().includes(busca));
+    return response(200).json({ itens, pagina: 1, por_pagina: 20, total: itens.length });
   }),
 
   http.post('/comunicados', async ({ request, response }) => {

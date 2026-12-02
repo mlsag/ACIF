@@ -1,9 +1,11 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { ConfigAlunos } from '../config.js';
+import { esquemaFiltroTurma } from '../dominio/comunicado.js';
 import { CURSOS, PERIODOS, TERMOS } from '../dominio/valores.js';
 import type { AlunoService } from '../services/aluno-service.js';
 import { RESPOSTA_CORPO_INVALIDO } from './auth.js';
+import { PAGINA_MAX, POR_PAGINA_MAX, POR_PAGINA_PADRAO } from './comunicados.js';
 
 /**
  * Corpo do cadastro público. Objeto estrito: `ativo`, `turma`, `consentimento_lgpd_em` ou qualquer
@@ -37,6 +39,21 @@ export const esquemaCadastroAluno = z.strictObject({
 });
 
 const esquemaConfirmacao = z.strictObject({ token: z.string().min(1).max(200) });
+
+/** Sem caracteres de controle: um `\0` daria erro interno no banco. */
+const esquemaBuscaAlunos = z.strictObject({
+  filtro: esquemaFiltroTurma
+    .refine((filtro) => !/\p{Cc}/u.test(Object.values(filtro).flat().join('')))
+    .nullish(),
+  busca: z
+    .string()
+    .trim()
+    .max(120)
+    .regex(/^\P{Cc}*$/u)
+    .nullish(),
+  pagina: z.number().int().min(1).max(PAGINA_MAX).default(1),
+  por_pagina: z.number().int().min(1).max(POR_PAGINA_MAX).default(POR_PAGINA_PADRAO),
+});
 
 export const RESPOSTA_ALUNO_RECEBIDO = {
   mensagem:
@@ -75,8 +92,8 @@ function responderErro(reply: FastifyReply, erro: keyof typeof RESPOSTAS_ERRO_AL
 }
 
 /**
- * Cadastro público de aluno e confirmação de e-mail (T08). Sem sessão. Os logs levam só `id_aluno` e
- * o código da falha: nunca nome, RA, contato ou token.
+ * Cadastro público de aluno e confirmação de e-mail (T08), sem sessão, e busca de alunos (T09), com
+ * sessão. Os logs levam só `id_aluno` e o código da falha: nunca nome, RA, contato, token ou busca.
  */
 export function rotasAlunos(
   app: FastifyInstance,
@@ -124,5 +141,13 @@ export function rotasAlunos(
       request.log.info({ evento: 'aluno_confirmado', id_aluno: resultado.id }, 'aluno ativo');
     }
     return RESPOSTA_EMAIL_CONFIRMADO;
+  });
+
+  // POST só para o RA e o nome buscados não irem para a URL. A sessão é exigida só aqui: as outras
+  // rotas deste arquivo são públicas.
+  app.post('/alunos/busca', { preHandler: app.autenticar }, async (request, reply) => {
+    const corpo = esquemaBuscaAlunos.safeParse(request.body ?? {});
+    if (!corpo.success) return reply.code(400).send(RESPOSTA_CORPO_INVALIDO);
+    return service.buscar(corpo.data);
   });
 }

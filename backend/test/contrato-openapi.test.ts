@@ -262,7 +262,7 @@ describe('Contrato openapi.yaml x rotas reais (T04)', () => {
     );
   });
 
-  it('alunos: cadastro e confirmação', async () => {
+  it('alunos: cadastro, confirmação e busca', async () => {
     const api = request(ctx.app.server);
     const cadastro = '/alunos/cadastro';
     const confirmacao = '/alunos/confirmacao';
@@ -298,9 +298,22 @@ describe('Contrato openapi.yaml x rotas reais (T04)', () => {
     conferir('POST', confirmacao, await api.post(confirmacao).send({ token }), 200);
     conferir('POST', cadastro, await api.post(cadastro).send(corpo), 409);
 
+    const busca = '/alunos/busca';
+    const buscar = (pedido?: object) => api.post(busca).set('Cookie', cookieDocente).send(pedido);
+    const achados = await buscar({ filtro: { termo: ['4'] }, busca: 'sint0100' });
+    conferir('POST', busca, achados, 200);
+    expect(achados.body).toMatchObject({ itens: [{ ra: 'SINT0100' }], total: 1 });
+    conferir('POST', busca, await buscar(), 200);
+    conferir('POST', busca, await buscar({ por_pagina: 51 }), 400);
+    conferir('POST', busca, await api.post(busca).send({}), 401);
+
     // 415 do Fastify cai na resposta `default`.
-    for (const caminho of [cadastro, confirmacao]) {
-      const xml = await api.post(caminho).set('Content-Type', 'application/xml').send('<x/>');
+    for (const caminho of [cadastro, confirmacao, busca]) {
+      const xml = await api
+        .post(caminho)
+        .set('Cookie', cookieDocente)
+        .set('Content-Type', 'application/xml')
+        .send('<x/>');
       conferir('POST', caminho, xml, 415, true);
     }
   });

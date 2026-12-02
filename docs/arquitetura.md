@@ -111,7 +111,7 @@ openapi.yaml  contrato HTTP da API (T04)
 
 - **CI** (`.github/workflows/ci.yml`), sem segredos e com dois jobs:
   - `checks`: lint, typecheck, testes e build, com um serviço PostgreSQL só para os testes de integração (banco `acif_test`, desde a T03). Desde a T04, o lint inclui o do `openapi.yaml` (Redocly), e um passo regenera os tipos da API e falha se `frontend/src/api/schema.gerado.ts` estiver desatualizado.
-  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir.
+  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir; desde a T09, a busca de alunos: 401 sem cookie, RA em minúsculas, nome sem acento, filtro e log da API sem o RA buscado.
 - As imagens de produção, o backup e a retomada do worker ficam para a T34.
 
 ### Contrato da API (T04)
@@ -123,14 +123,13 @@ O contrato HTTP fica em [`openapi.yaml`](../openapi.yaml), na raiz, em OpenAPI 3
 
   | Operação planejada | Task | Pendente |
   |---|---|---|
-  | `GET /alunos` (filtros, `busca` por RA ou nome, paginação; sem e-mail e telefone) | T09 | inclusão de inativos; ordem; `busca` (RA ou nome) na query ou no corpo |
   | `POST /destinatarios/previa` `{ filtro_destinatarios, canais }` → `{ total, por_canal }` | T13 | semântica exata de `total` e `por_canal` |
   | `POST /comunicados/{id}/gerar` → `200 { versoes }` ou `503 ia_indisponivel` | T22 | sobrescrever versões editadas; sem `prompt_original` ou fora de rascunho; destino do `variaveis.prazo` devolvido pelo LLM |
   | `PATCH /comunicados/{id}/versoes/{canal}` | T22, T23 | como a versão manual é criada quando a IA falha; limites do `corpo_template`; resposta para versão inexistente |
   | `POST /comunicados/{id}/disparar` → `202 { total_envios }` ou `422 disparo_invalido` com os erros do renderizador | T16 | resposta do 2º disparo (409 ou o mesmo 202); 0 destinatários; erro para título, conteúdo ou canal ausentes; canal inativo no disparo |
   | `GET /comunicados/{id}/envios/resumo` → `{ status, contagem, falhas }` | T18 | dados do aluno em cada falha (PII); paginação das falhas |
 
-- **Fora da v0:** a configuração de e-mail e WhatsApp (T42), que exige `/mudanca-contrato`. O cadastro público e a confirmação de e-mail do aluno entraram na 0.2.0 (T08).
+- **Fora da v0:** a configuração de e-mail e WhatsApp (T42), que exige `/mudanca-contrato`. O cadastro público e a confirmação de e-mail do aluno entraram na 0.2.0 (T08). A 0.3.0 (T09) trocou o `GET /alunos` planejado por `POST /alunos/busca`.
 - **Lint:** `npm run lint:api` (Redocly CLI, em `npm run lint`), configurado em `redocly.yaml` sem telemetria. Duas regras do `recommended` ficam desligadas: `operation-4xx-response` (`/health` e `/auth/logout` não têm 4xx) e `no-server-example.com` (o servidor é local, ADR 0005).
 - **Divergência com o backend:** `backend/test/contrato-openapi.test.ts`, sem banco, com repositórios em memória. Ele confere que as rotas registradas no Fastify são exatamente as operações `implementado` do spec e valida as respostas reais (sucesso e erros, inclusive 415, 429 e 500) contra o schema com Ajv (JSON Schema 2020-12). Toda operação implementada precisa ser exercitada, e as não públicas têm de dar 401 sem cookie. O teste não confere os limites de entrada (tamanhos e faixas), que dependem de revisão.
 - **Tipos no front (critério 1):** `npm run gerar:api -w frontend` roda o `openapi-typescript` e gera `frontend/src/api/schema.gerado.ts`, versionado e fora do ESLint e do Prettier. O CI regenera e falha se houver diff. `frontend/src/api/tipos.ts` expõe aliases, e `frontend/src/api/cliente.ts` cria o cliente `openapi-fetch` (base `/api`), em que caminho, parâmetros e corpos fora do contrato não compilam (`tipos.test.ts`, com `@ts-expect-error`).
@@ -209,6 +208,29 @@ Camadas: `rotas/alunos.ts` (Zod) → `AlunoService` → `AlunoRepository` (Prism
 - **Listas únicas:** `CURSOS`, `PERIODOS` (`Matutino`, `Vespertino`, `Noturno`) e `TERMOS` (`1` a `6`), em `valores.ts`, iguais aos enums do `openapi.yaml`. `[VERIFICAR]` a lista oficial de cursos com a coordenação antes da T36. Bancos criados antes da T08 têm `Manhã`/`Noite` no seed: recrie com `docker compose down -v`.
 - **Logs sem PII:** `aluno_cadastrado` e `aluno_confirmado`, só com `id_aluno`; `confirmacao_email_falhou`, com `id_aluno`, `codigo` e `temporario`. Nunca nome, RA, contato ou token.
 - **Passo E2E do CI:** usa RA e e-mail fixos, e vem depois do passo da T15, que exige uma só mensagem no Mailpit. Só passa num banco novo.
+
+### Busca de alunos (T09)
+
+`POST /alunos/busca`, nas mesmas camadas do cadastro. Serve para escolher destinatários. A `/mudanca-contrato` da T09 alterou só o `openapi.yaml` (0.3.0).
+
+| Ponto | Decisão |
+|---|---|
+| Entrada | JSON estrito `{ filtro?, busca?, pagina?, por_pagina? }`. Corpo vazio devolve a primeira página de todos |
+| Por que POST | O RA e o nome buscados são dados pessoais. O log da API já corta a query, mas um proxy (T34) gravaria a URL inteira por padrão |
+| Quem aparece | Só aluno ativo, com o e-mail confirmado. A visão do admin, com inativos, fica para a T35 |
+| Quem acessa | Docente e admin com sessão. O `app.autenticar` vai só nesta rota, porque as outras de `rotas/alunos.ts` são públicas |
+| `filtro` | A forma por turma do comunicado: E entre campos, OU dentro do campo. `null`, ausente ou vazio não filtra |
+| `busca` | Trim, até 120 caracteres. Sem diferença de acento e caixa. **Cada palavra** precisa aparecer no nome **ou** no RA: "gabriel santos" acha "Gabriel da Silva Santos". Vazia ou `null` não busca. Combina com o filtro por E |
+| Caracteres de controle | Em `busca` ou no `filtro`, 400: um `\0` daria 500 no banco |
+| Ordem | Nome normalizado, depois `id` |
+| Paginação | Números no corpo: `pagina` de 1 a 100.000 (padrão 1) e `por_pagina` de 1 a 50 (padrão 20). Página além do total devolve `itens: []` com o `total` real |
+| Saída | `200 { itens, pagina, por_pagina, total }`; cada item tem só `id, ra, nome, curso, turma, periodo, termo` |
+| Códigos | 200, 400, 401 |
+
+- **`condicaoAlunosAtivos(filtro)`**, em `aluno-repository.ts`, é a única definição de quem pode receber comunicados. A T13 e a T16 devem usá-la.
+- **Acentos em SQL:** `normalize(nome, NFD)` e `regexp_replace`, sem a extensão `unaccent` e sem migration. A ordem usa a mesma expressão, porque na imagem alpine um `ORDER BY nome` põe "Álvaro" depois de "Zélia". A busca usa `strpos`, e não `LIKE`: `%` e `_` são texto comum.
+- **Logs sem PII:** a rota não gera evento próprio; só método e URL são logados.
+- **Risco:** todo docente aprovado vê nome, RA e turma dos alunos ativos (R23).
 
 ### Comunicados (T12)
 

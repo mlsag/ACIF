@@ -169,6 +169,19 @@ jobs:
           echo "ativo|confirmado|consentiu depois: $(no_banco)"; test "$(no_banco)" = "t|t|t"
           duplicado=$(status -d "$(corpo true)" "$api/alunos/cadastro")
           echo "cadastro repetido: $duplicado"; test "$duplicado" = "409"
+      - name: Busca de alunos de ponta a ponta (T09)
+        # Usa a sessão do admin (T06), os alunos do seed e o aluno confirmado no passo da T08.
+        run: |
+          url=http://127.0.0.1:3333/alunos/busca
+          json=(-H 'Content-Type: application/json')
+          sem=$(curl -s -o /dev/null -w '%{http_code}' "${json[@]}" -d '{}' "$url")
+          echo "busca sem cookie: $sem"; test "$sem" = "401"
+          buscar() { curl -fsS -b "$RUNNER_TEMP/cookies.txt" "${json[@]}" -d "$1" "$url"; }
+          buscar '{"busca":"sintt08e2e"}' | jq -e '.total == 1 and .itens[0].ra == "SINTT08E2E"
+            and (.itens[0] | keys) == ["curso","id","nome","periodo","ra","termo","turma"]'
+          buscar '{"busca":"sintetico aluno","por_pagina":5}' | jq -e '.total == 21 and (.itens | length) == 5'
+          buscar '{"filtro":{"periodo":["Matutino"]}}' | jq -e '.total == 10'
+          test "$(docker compose logs api | grep -ci sintt08e2e)" = "0"
       - run: curl -fsS http://127.0.0.1:5173/ | grep -i '<title>ACIF</title>'
       - name: Worker emitiu heartbeat
         run: |
