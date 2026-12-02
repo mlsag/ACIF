@@ -10,11 +10,13 @@ import { rotasAlunos } from './rotas/alunos.js';
 import { rotasAuth } from './rotas/auth.js';
 import { rotasComunicados } from './rotas/comunicados.js';
 import { rotasDestinatarios } from './rotas/destinatarios.js';
+import { rotasDisparo } from './rotas/disparo.js';
 import { rotasDocentes } from './rotas/docentes.js';
 import type { AlunoService } from './services/aluno-service.js';
 import type { AuthService } from './services/auth-service.js';
 import type { ComunicadoService } from './services/comunicado-service.js';
 import type { DestinatarioService } from './services/destinatario-service.js';
+import type { DisparoService } from './services/disparo-service.js';
 import type { DocenteService } from './services/docente-service.js';
 
 export interface DependenciasAuth {
@@ -35,6 +37,8 @@ export interface OpcoesApp {
   alunos?: { config: ConfigAlunos; alunoService: AlunoService };
   /** Prévia de destinatários (T13); só é registrada junto com `auth`, que ela exige. */
   destinatarios?: { destinatarioService: DestinatarioService };
+  /** Disparo de comunicados (T16); só é registrado junto com `auth`, que ele exige. */
+  disparo?: { disparoService: DisparoService };
 }
 
 /** URL sem query string: parâmetros de query nunca vão para o log. */
@@ -128,6 +132,11 @@ export function buildApp(opcoes: OpcoesApp = {}): FastifyInstance {
       app.register(async (instancia) =>
         rotasDestinatarios(instancia, destinatarios.destinatarioService),
       );
+    }
+
+    const disparo = opcoes.disparo;
+    if (disparo) {
+      app.register(async (instancia) => rotasDisparo(instancia, disparo.disparoService));
     }
   }
 

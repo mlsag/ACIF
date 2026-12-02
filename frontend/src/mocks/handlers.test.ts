@@ -157,5 +157,12 @@ describe('Mocks MSW x openapi.yaml (T04)', () => {
     conferir('PATCH', item, await cliente.PATCH(item, { ...id(1), body: { titulo: null } }), 200);
     conferir('DELETE', item, await cliente.DELETE(item, id(1)), 204);
     conferir('DELETE', item, await cliente.DELETE(item, id(99)), 404);
+
+    const disparar = '/comunicados/{id}/disparar' as const;
+    const body = { revisado: true } as const;
+    const aceito = await cliente.POST(disparar, { ...id(1), body });
+    conferir('POST', disparar, aceito, 202);
+    expect(aceito.data).toEqual({ total_envios: 2 });
+    conferir('POST', disparar, await cliente.POST(disparar, { ...id(99), body }), 404);
   });
 });

@@ -193,6 +193,37 @@ jobs:
             | jq -e '. == {total: 21, por_canal: {email: 21, whatsapp: 0}}'
           curl -fsS "${json[@]}" -d '{"filtro_destinatarios":{"periodo":["Matutino"]},"canais":["email"]}' "$url" \
             | jq -e '. == {total: 10, por_canal: {email: 10}}'
+      - name: Disparo de ponta a ponta (T16)
+        # Sessão do admin (T06), dono do comunicado. Só cria os envios: quem envia é o worker (T17).
+        run: |
+          url=http://127.0.0.1:3333/comunicados
+          json=(-H 'Content-Type: application/json' -b "$RUNNER_TEMP/cookies.txt")
+          status() { curl -s -o /dev/null -w '%{http_code}' "${json[@]}" "$@"; }
+          id=$(curl -fsS "${json[@]}" "$url" \
+            -d '{"conteudo":"MarcadorT16 para {nome_aluno}","canais":["email","whatsapp"]}' | jq -r .id)
+          sem_revisao=$(status -d '{"revisado":false}' "$url/$id/disparar")
+          echo "disparo sem revisão: $sem_revisao"; test "$sem_revisao" = "400"
+          curl -s "${json[@]}" -d '{"revisado":true}' "$url/$id/disparar" \
+            | jq -e '.erro == "disparo_invalido" and .erros == [{codigo: "titulo_ausente"}]'
+          titulo=$(status -X PATCH -d '{"titulo":"MarcadorT16"}' "$url/$id"); test "$titulo" = "200"
+          pids=()
+          for n in 1 2 3; do
+            curl -fsS "${json[@]}" -d '{"revisado":true}' -o "$RUNNER_TEMP/disparo$n.json" "$url/$id/disparar" &
+            pids+=($!)
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          curl -fsS "${json[@]}" -d '{"revisado":true}' -o "$RUNNER_TEMP/disparo4.json" "$url/$id/disparar"
+          jq -es 'length == 4 and all(. == {total_envios: 21})' "$RUNNER_TEMP"/disparo[1-4].json
+          envios=$(docker compose exec -T db psql -U acif -d acif -tAc \
+            "select count(*), count(distinct id_aluno) from envios where id_comunicado = $id")
+          echo "envios|alunos: $envios"; test "$envios" = "21|21"
+          editar=$(status -X PATCH -d '{"titulo":"x"}' "$url/$id")
+          echo "editar depois do disparo: $editar"; test "$editar" = "409"
+          # Sem o Content-Type: o Fastify recusa com 400 um JSON anunciado e vazio.
+          excluir=$(curl -s -o /dev/null -w '%{http_code}' -b "$RUNNER_TEMP/cookies.txt" -X DELETE "$url/$id")
+          echo "excluir depois do disparo: $excluir"; test "$excluir" = "409"
+          test "$(docker compose logs api | grep -c comunicado_disparado)" = "1"
+          test "$(docker compose logs api | grep -c MarcadorT16)" = "0"
       - run: curl -fsS http://127.0.0.1:5173/ | grep -i '<title>ACIF</title>'
       - name: Worker emitiu heartbeat
         run: |

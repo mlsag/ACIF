@@ -181,7 +181,7 @@ tasks:
       - "Aluno só fica ativo após confirmar o e-mail"
     status: review
     branch: task/T08-cadastro-aluno
-    pr: null
+    pr: 19
     concluida_em: null
   - id: T09
     marco: M1
@@ -195,7 +195,7 @@ tasks:
       - "Só usuário aprovado acessa"
     status: review
     branch: task/T09-api-alunos
-    pr: null
+    pr: 20
     concluida_em: null
   - id: T10
     marco: M1
@@ -276,7 +276,7 @@ tasks:
       - "Funciona com remetente neutro enquanto os dados do TI da Fatec não chegam"
     status: in_progress
     branch: task/T15-canal-email
-    pr: null
+    pr: 18
     concluida_em: null
   - id: T16
     marco: M2
@@ -286,8 +286,8 @@ tasks:
     titulo: "Disparo transacional e idempotente"
     aceite:
       - "Disparar duas vezes não duplica envios"
-    status: todo
-    branch: null
+    status: in_progress
+    branch: task/T16-disparo
     pr: null
     concluida_em: null
   - id: T17

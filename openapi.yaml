@@ -7,7 +7,7 @@
 openapi: 3.1.1
 info:
   title: ACIF — App de Comunicação Interna Fatec
-  version: 0.4.0
+  version: 0.5.0
   description: |
     API do ACIF. Sessão em cookie httpOnly `acif_sessao` (JWT HS256, 8h), aceito só no cookie.
 
@@ -770,31 +770,42 @@ paths:
     post:
       tags: [disparo]
       operationId: dispararComunicado
-      summary: Dispara o comunicado (planejado)
+      summary: Dispara o comunicado (idempotente)
       description: |
-        Planejado (T16). Numa transação: resolve o filtro em alunos, valida os placeholders
-        (`validarDisparo`), congela as versões e cria os envios pendentes. A chave única
-        (comunicado, aluno, canal) impede envios duplicados. Exige `titulo`, `conteudo` e ao menos
-        um canal ativo. Se a validação falhar, 422 com a lista de erros do renderizador, sem criar
-        envios e sem mudar o status. Os erros não trazem dado de aluno, mas podem repetir texto do
-        docente: não devem ser logados.
+        Só o dono dispara; comunicado de outro usuário, mesmo para o admin, dá o mesmo 404 de id
+        inexistente. Exige `revisado: true`: a revisão humana é obrigatória antes do disparo.
 
-        Pendente (T16): a resposta do 2º disparo (409 ou o mesmo 202); o caso de 0 destinatários;
-        o código de erro para título, conteúdo ou canal ausentes ou canal inativo.
-      x-acif-status: planejado
+        Numa transação: bloqueia o comunicado, resolve os destinatários como em
+        POST /destinatarios/previa, valida tudo, congela os textos, cria os envios pendentes e muda
+        o status para `enviando`. Com qualquer pendência, 422 com a lista completa; nada é gravado.
+
+        Texto de cada canal: a versão dele, se existir. Sem versão, vale o texto manual do
+        comunicado: `conteudo` como corpo e `titulo` como assunto do e-mail, gravados como versão
+        `manual`. Canal sem nenhum destinatário não impede o disparo, se outro canal tiver.
+
+        Comunicado já disparado responde 202 com o mesmo `total_envios`, sem criar nem reenviar
+        nada. A partir do disparo, PATCH e DELETE dão 409.
+
+        Ordem das checagens: 400 → 404 → já disparado (202) → 422.
+      x-acif-status: implementado
       x-acif-task: T16
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PedidoDisparo'
+            example:
+              revisado: true
       responses:
         '202':
-          description: Disparo aceito; o worker envia em segundo plano
+          description: Disparo aceito, agora ou antes; o worker envia em segundo plano
           content:
             application/json:
               schema:
-                type: object
-                required: [total_envios]
-                properties:
-                  total_envios:
-                    type: integer
-                    minimum: 0
+                $ref: '#/components/schemas/DisparoAceito'
+              example:
+                total_envios: 4
         '400':
           $ref: '#/components/responses/RequisicaoInvalida'
         '401':
@@ -802,13 +813,11 @@ paths:
         '404':
           $ref: '#/components/responses/NaoEncontrado'
         '422':
-          description: Placeholders inválidos ou sem valor; nada foi criado
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErroDisparoInvalido'
+          $ref: '#/components/responses/DisparoInvalido'
         '500':
           $ref: '#/components/responses/ErroInterno'
+        default:
+          $ref: '#/components/responses/OutroErroCliente'
 
   /comunicados/{id}/envios/resumo:
     parameters:
@@ -941,6 +950,21 @@ components:
           example:
             erro: canal_indisponivel
             mensagem: Canal inexistente ou inativo.
+    DisparoInvalido:
+      description: |
+        O comunicado tem pendências; nada foi gravado. Os itens não trazem dado de aluno, mas
+        `placeholder` pode repetir texto do docente: não devem ser logados.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErroDisparoInvalido'
+          example:
+            erro: disparo_invalido
+            mensagem: O comunicado ainda não pode ser disparado. Corrija os itens indicados.
+            erros:
+              - codigo: titulo_ausente
+              - codigo: valor_ausente
+                placeholder: prazo
     AlunoJaCadastrado:
       description: RA ou e-mail de um cadastro já confirmado (não diz qual)
       content:
@@ -1045,6 +1069,9 @@ components:
     OrigemVersao:
       type: string
       enum: [ia, manual]
+    CampoTexto:
+      type: string
+      enum: [assunto, corpo]
     Curso:
       type: string
       description: Lista única de `alunos.curso` (backend/src/dominio/valores.ts).
@@ -1534,11 +1561,30 @@ components:
           type: string
           minLength: 1
 
+    PedidoDisparo:
+      type: object
+      required: [revisado]
+      additionalProperties: false
+      properties:
+        revisado:
+          type: boolean
+          const: true
+          description: Quem dispara declara que revisou os textos de todos os canais.
+    DisparoAceito:
+      type: object
+      required: [total_envios]
+      additionalProperties: false
+      properties:
+        total_envios:
+          type: integer
+          minimum: 1
+          description: Mensagens criadas no disparo (aluno × canal).
     ErroRenderizador:
       description: Erro da validação prévia (T14). Nunca traz dado de aluno.
       oneOf:
         - type: object
           required: [codigo, placeholder, canal, campo]
+          additionalProperties: false
           properties:
             codigo:
               type: string
@@ -1550,10 +1596,10 @@ components:
             canal:
               $ref: '#/components/schemas/NomeCanal'
             campo:
-              type: string
-              enum: [assunto, corpo]
+              $ref: '#/components/schemas/CampoTexto'
         - type: object
           required: [codigo, canal, campo]
+          additionalProperties: false
           properties:
             codigo:
               type: string
@@ -1561,10 +1607,10 @@ components:
             canal:
               $ref: '#/components/schemas/NomeCanal'
             campo:
-              type: string
-              enum: [assunto, corpo]
+              $ref: '#/components/schemas/CampoTexto'
         - type: object
           required: [codigo, placeholder]
+          additionalProperties: false
           properties:
             codigo:
               type: string
@@ -1576,9 +1622,43 @@ components:
               type: integer
               minimum: 1
               description: Só a contagem de alunos afetados.
+    ErroConteudoDisparo:
+      description: |
+        Pendência do próprio comunicado. `sem_destinatarios`: nenhum aluno ativo com contato válido
+        nos canais escolhidos. `texto_ausente`: o canal não tem versão nem `conteudo`, ou a versão
+        está com o campo vazio. `canal_indisponivel`: canal ausente da tabela `canais` ou inativo.
+      oneOf:
+        - type: object
+          required: [codigo]
+          additionalProperties: false
+          properties:
+            codigo:
+              type: string
+              enum: [titulo_ausente, canais_ausentes, sem_destinatarios]
+        - type: object
+          required: [codigo, canal]
+          additionalProperties: false
+          properties:
+            codigo:
+              type: string
+              const: canal_indisponivel
+            canal:
+              $ref: '#/components/schemas/NomeCanal'
+        - type: object
+          required: [codigo, canal, campo]
+          additionalProperties: false
+          properties:
+            codigo:
+              type: string
+              const: texto_ausente
+            canal:
+              $ref: '#/components/schemas/NomeCanal'
+            campo:
+              $ref: '#/components/schemas/CampoTexto'
     ErroDisparoInvalido:
       type: object
       required: [erro, mensagem, erros]
+      additionalProperties: false
       properties:
         erro:
           type: string
@@ -1587,8 +1667,11 @@ components:
           type: string
         erros:
           type: array
+          minItems: 1
           items:
-            $ref: '#/components/schemas/ErroRenderizador'
+            oneOf:
+              - $ref: '#/components/schemas/ErroConteudoDisparo'
+              - $ref: '#/components/schemas/ErroRenderizador'
 
     ResumoEnvios:
       type: object

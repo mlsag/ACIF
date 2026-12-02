@@ -5,12 +5,14 @@ import { lerConfigAlunos, lerConfigAuth, lerConfigEmail } from './config.js';
 import { PrismaAlunoRepository } from './repositories/aluno-repository.js';
 import { PrismaCanalRepository } from './repositories/canal-repository.js';
 import { PrismaComunicadoRepository } from './repositories/comunicado-repository.js';
+import { PrismaDisparoRepository } from './repositories/disparo-repository.js';
 import { criarPrismaClient } from './repositories/prisma.js';
 import { PrismaUsuarioRepository } from './repositories/usuario-repository.js';
 import { AlunoService } from './services/aluno-service.js';
 import { AuthService } from './services/auth-service.js';
 import { ComunicadoService } from './services/comunicado-service.js';
 import { DestinatarioService } from './services/destinatario-service.js';
+import { DisparoService } from './services/disparo-service.js';
 import { DocenteService } from './services/docente-service.js';
 
 const porta = Number(process.env.API_PORT ?? 3333);
@@ -47,6 +49,7 @@ const app = buildApp({
   destinatarios: {
     destinatarioService: new DestinatarioService(alunoRepository, canalRepository),
   },
+  disparo: { disparoService: new DisparoService(new PrismaDisparoRepository(prisma)) },
 });
 
 if (config.usandoSegredoDev) {

@@ -111,24 +111,23 @@ openapi.yaml  contrato HTTP da API (T04)
 
 - **CI** (`.github/workflows/ci.yml`), sem segredos e com dois jobs:
   - `checks`: lint, typecheck, testes e build, com um serviço PostgreSQL só para os testes de integração (banco `acif_test`, desde a T03). Desde a T04, o lint inclui o do `openapi.yaml` (Redocly), e um passo regenera os tipos da API e falha se `frontend/src/api/schema.gerado.ts` estiver desatualizado.
-  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir; desde a T09, a busca de alunos: 401 sem cookie, RA em minúsculas, nome sem acento, filtro e log da API sem o RA buscado; desde a T13, a prévia de destinatários: 400 sem o campo do filtro, e a contagem de todos e por período.
+  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir; desde a T09, a busca de alunos: 401 sem cookie, RA em minúsculas, nome sem acento, filtro e log da API sem o RA buscado; desde a T13, a prévia de destinatários: 400 sem o campo do filtro, e a contagem de todos e por período; desde a T16, o disparo: 400 sem a revisão, 422 sem título, três pedidos simultâneos e um repetido com o mesmo total, um só conjunto de envios no banco, 409 no PATCH e no DELETE e log sem o texto.
 - As imagens de produção, o backup e a retomada do worker ficam para a T34.
 
 ### Contrato da API (T04)
 
 O contrato HTTP fica em [`openapi.yaml`](../openapi.yaml), na raiz, em OpenAPI 3.1.1. Ele é escrito à mão (spec-first) e muda só por `/mudanca-contrato`. As tabelas "Registro para a T04" das seções Auth, Docentes, Alunos e Comunicados abaixo estão descritas nele.
 
-- **Organização:** uma tag por área; schemas e respostas de erro em `components`. Os erros seguem `{ erro, mensagem }`, com `erro` fixo por resposta (`requisicao_invalida`, `nao_autenticado`, `acesso_negado`, `nao_encontrado`, `conflito`, `comunicado_nao_editavel`, `canal_indisponivel`, `aluno_ja_cadastrado`, `link_invalido`, `email_nao_enviado`, `muitas_tentativas`, `erro_interno`). Outros 4xx do Fastify, como 415 e 413, ficam na resposta `default`. Rota inexistente (404 `nao_encontrado`) e URL malformada (400 `requisicao_invalida`) seguem o mesmo formato, sem repetir a URL na resposta nem gravar a query no log (ajuste da revisão da T08). A sessão é o `securityScheme` `sessao` (cookie `acif_sessao`), global, e as rotas públicas usam `security: []`. `servers`: `/api` (proxy do Vite, T10) e `http://localhost:3333`.
+- **Organização:** uma tag por área; schemas e respostas de erro em `components`. Os erros seguem `{ erro, mensagem }`, com `erro` fixo por resposta (`requisicao_invalida`, `nao_autenticado`, `acesso_negado`, `nao_encontrado`, `conflito`, `comunicado_nao_editavel`, `canal_indisponivel`, `disparo_invalido`, `aluno_ja_cadastrado`, `link_invalido`, `email_nao_enviado`, `muitas_tentativas`, `erro_interno`). Outros 4xx do Fastify, como 415 e 413, ficam na resposta `default`. Rota inexistente (404 `nao_encontrado`) e URL malformada (400 `requisicao_invalida`) seguem o mesmo formato, sem repetir a URL na resposta nem gravar a query no log (ajuste da revisão da T08). A sessão é o `securityScheme` `sessao` (cookie `acif_sessao`), global, e as rotas públicas usam `security: []`. `servers`: `/api` (proxy do Vite, T10) e `http://localhost:3333`.
 - **Status das operações:** `x-acif-status: implementado` descreve o código atual. `planejado` é contrato aprovado em 12/11/2026 e ainda não implementado, com a task dona em `x-acif-task`. Implementar uma operação planejada exatamente como está não é mudança de contrato; alterá-la é. O que ainda não tem decisão aparece como "Pendente" na `description` e cabe à task dona:
 
   | Operação planejada | Task | Pendente |
   |---|---|---|
   | `POST /comunicados/{id}/gerar` → `200 { versoes }` ou `503 ia_indisponivel` | T22 | sobrescrever versões editadas; sem `prompt_original` ou fora de rascunho; destino do `variaveis.prazo` devolvido pelo LLM |
   | `PATCH /comunicados/{id}/versoes/{canal}` | T22, T23 | como a versão manual é criada quando a IA falha; limites do `corpo_template`; resposta para versão inexistente |
-  | `POST /comunicados/{id}/disparar` → `202 { total_envios }` ou `422 disparo_invalido` com os erros do renderizador | T16 | resposta do 2º disparo (409 ou o mesmo 202); 0 destinatários; erro para título, conteúdo ou canal ausentes; canal inativo no disparo |
   | `GET /comunicados/{id}/envios/resumo` → `{ status, contagem, falhas }` | T18 | dados do aluno em cada falha (PII); paginação das falhas |
 
-- **Fora da v0:** a configuração de e-mail e WhatsApp (T42), que exige `/mudanca-contrato`. O cadastro público e a confirmação de e-mail do aluno entraram na 0.2.0 (T08). A 0.3.0 (T09) trocou o `GET /alunos` planejado por `POST /alunos/busca`. A 0.4.0 (T13) definiu a prévia de destinatários e restringiu o filtro às listas de curso, período e termo.
+- **Fora da v0:** a configuração de e-mail e WhatsApp (T42), que exige `/mudanca-contrato`. O cadastro público e a confirmação de e-mail do aluno entraram na 0.2.0 (T08). A 0.3.0 (T09) trocou o `GET /alunos` planejado por `POST /alunos/busca`. A 0.4.0 (T13) definiu a prévia de destinatários e restringiu o filtro às listas de curso, período e termo. A 0.5.0 (T16) definiu o disparo: corpo `{ revisado: true }`, repetição com a mesma resposta e os códigos do 422.
 - **Lint:** `npm run lint:api` (Redocly CLI, em `npm run lint`), configurado em `redocly.yaml` sem telemetria. Duas regras do `recommended` ficam desligadas: `operation-4xx-response` (`/health` e `/auth/logout` não têm 4xx) e `no-server-example.com` (o servidor é local, ADR 0005).
 - **Divergência com o backend:** `backend/test/contrato-openapi.test.ts`, sem banco, com repositórios em memória. Ele confere que as rotas registradas no Fastify são exatamente as operações `implementado` do spec e valida as respostas reais (sucesso e erros, inclusive 415, 429 e 500) contra o schema com Ajv (JSON Schema 2020-12). Toda operação implementada precisa ser exercitada, e as não públicas têm de dar 401 sem cookie. O teste não confere os limites de entrada (tamanhos e faixas), que dependem de revisão.
 - **Tipos no front (critério 1):** `npm run gerar:api -w frontend` roda o `openapi-typescript` e gera `frontend/src/api/schema.gerado.ts`, versionado e fora do ESLint e do Prettier. O CI regenera e falha se houver diff. `frontend/src/api/tipos.ts` expõe aliases, e `frontend/src/api/cliente.ts` cria o cliente `openapi-fetch` (base `/api`), em que caminho, parâmetros e corpos fora do contrato não compilam (`tipos.test.ts`, com `@ts-expect-error`).
@@ -226,7 +225,7 @@ Camadas: `rotas/alunos.ts` (Zod) → `AlunoService` → `AlunoRepository` (Prism
 | Saída | `200 { itens, pagina, por_pagina, total }`; cada item tem só `id, ra, nome, curso, turma, periodo, termo` |
 | Códigos | 200, 400, 401 |
 
-- **`condicaoAlunosAtivos(filtro)`**, em `aluno-repository.ts`, é a única definição de aluno ativo dentro do filtro. A prévia (T13) já a usa, e a T16 a usará por `listarDestinatarios`.
+- **`condicaoAlunosAtivos(filtro)`**, em `aluno-repository.ts`, é a única definição de aluno ativo dentro do filtro. A prévia (T13) e o disparo (T16) a usam por `listarDestinatarios`.
 - **Acentos em SQL:** `normalize(nome, NFD)` e `regexp_replace`, sem a extensão `unaccent` e sem migration. A ordem usa a mesma expressão, porque na imagem alpine um `ORDER BY nome` põe "Álvaro" depois de "Zélia". A busca usa `strpos`, e não `LIKE`: `%` e `_` são texto comum.
 - **Logs sem PII:** a rota não gera evento próprio; só método e URL são logados.
 - **Risco:** todo docente aprovado vê nome, RA e turma dos alunos ativos (R23).
@@ -240,14 +239,14 @@ Camadas: `rotas/destinatarios.ts` (Zod) → `DestinatarioService` → `CanalRepo
 | Ponto | Decisão |
 |---|---|
 | `total` | Alunos **distintos** que receberiam ao menos uma mensagem |
-| `por_canal` | Mensagens por canal, só com os canais pedidos, inclusive 0. A soma será o `total_envios` do disparo (T16), se nada mudar até lá |
+| `por_canal` | Mensagens por canal, só com os canais pedidos, inclusive 0. A soma é o `total_envios` do disparo (T16), se nada mudar até lá |
 | Quem entra | Aluno ativo, com o e-mail confirmado, dentro do filtro e com contato válido em ao menos um canal pedido |
 | Contato válido | `email`: formato válido, até 254 caracteres. `whatsapp`: celular brasileiro em E.164 |
 | `filtro_destinatarios` | Obrigatório: esquecê-lo dá 400, nunca "todos". `null`, `{}` ou só listas vazias são todos os alunos ativos |
 | `ids_alunos` | Ids inexistentes, inativos ou não confirmados são ignorados, sem erro |
 | `canais` | Ao menos um. Canal inativo ou ausente da tabela dá `422 canal_indisponivel` |
 
-- **Mesma resolução na prévia e no disparo.** São duas peças, que a T16 deve usar sem reescrever:
+- **Mesma resolução na prévia e no disparo.** São duas peças, usadas pela prévia e pela T16:
   - `listarDestinatarios(cliente, filtro)`, em `aluno-repository.ts`: a consulta. `cliente` é o Prisma ou a transação do disparo.
   - `resolverDestinatarios(alunos, canais)`, em `dominio/destinatarios.ts`: função pura que confere os contatos, decide os canais de cada aluno e conta.
 - **Contato:** `contatoValido(canal, contatos)`, em `dominio/contato.ts`, tem uma regra por canal; canal novo sem regra não compila. O cadastro (T08) e o `EmailCanal` (T15) importam dali os mesmos formatos.
@@ -266,7 +265,7 @@ Camadas: `rotas/comunicados.ts` (Zod) → `ComunicadoService` → `ComunicadoRep
 | `DELETE /comunicados/:id` | nada | `204`; apaga também as `comunicado_versoes` | 204, 400, 401, 404, 409 |
 
 - **Comunicado completo:** `id, titulo, conteudo, prompt_original, status, canais, filtro_destinatarios, variaveis, data_criacao, data_envio`. Sem `id_usuario` e sem `data_agendada` (N2).
-- **Textos:** `titulo` até 200 caracteres, `conteudo` até 10.000 e `prompt_original` até 600 (limite da tela 03). Os textos passam por trim, e string vazia vira `null`. `titulo` e `conteudo` são opcionais no rascunho e exigidos no disparo (T16). `prompt_original` é o texto do docente que o `/gerar` (T22) envia ao LLM; a T12 só o armazena.
+- **Textos:** `titulo` até 200 caracteres, `conteudo` até 10.000 e `prompt_original` até 600 (limite da tela 03). Os textos passam por trim, e string vazia vira `null`. `titulo` e `conteudo` são opcionais no rascunho. No disparo (T16), `titulo` é sempre exigido, e `conteudo`, só se algum canal escolhido não tiver versão. `prompt_original` é o texto do docente que o `/gerar` (T22) envia ao LLM; a T12 só o armazena.
 - **`canais`:** lista de `canais.nome` (`email`, `whatsapp`), sem repetição. Vazia no rascunho é aceita. Nome desconhecido dá 400; canal ausente da tabela `canais` ou inativo dá 422.
 - **`filtro_destinatarios`:** uma de duas formas, com objetos estritos (misturar as duas dá 400):
   - por turma: `{ curso?, periodo?, turma?, termo? }`, cada um uma lista de até 50 valores. `curso`, `periodo` e `termo` só aceitam os valores de `CURSOS`, `PERIODOS` e `TERMOS` (T13); `turma` é texto livre, de até 20 caracteres, sem caracteres de controle. Os campos se combinam com E e os valores de um campo com OU;
@@ -277,8 +276,35 @@ Camadas: `rotas/comunicados.ts` (Zod) → `ComunicadoService` → `ComunicadoRep
 - **Só rascunho é editável:** PATCH e DELETE usam `updateMany`/`deleteMany` condicionados a `status IN STATUS_EDITAVEIS` (`['rascunho']`), de forma atômica. Fora de rascunho: `409 { "erro": "comunicado_nao_editavel" }`. A ordem das checagens é 404 → 409 → 422.
 - **Erros:** `400 requisicao_invalida` genérico (sem detalhar o campo), `401 nao_autenticado` (T06), `404 { "erro": "nao_encontrado" }`, `409 { "erro": "comunicado_nao_editavel" }`, `422 { "erro": "canal_indisponivel" }`. Os jsonb são revalidados na leitura; dado corrompido vira 500 genérico.
 - **Logs sem PII:** título, conteúdo, prompt e variáveis não são logados; só método e URL.
-- **Para a T16:** exigir `titulo`, `conteudo` e ao menos um canal; checar de novo se os canais seguem ativos (o admin pode desativar um canal depois de gravado no rascunho); tirar o comunicado de `rascunho` com um `updateMany` condicionado a `status = 'rascunho'`. A partir daí, a T12 responde 409 sem mudança.
 - **Filtro estrito ao gravar, tolerante ao ler (T13):** `esquemaFiltro` valida o que chega pela API (POST, PATCH, prévia e busca), e `esquemaFiltroGravado` valida o que sai do banco, com texto livre. Assim, se uma lista mudar, um comunicado antigo continua abrindo em vez de dar 500. O valor antigo (ex.: `Noite`) é devolvido como está, não casa com nenhum aluno e dá 400 se for enviado de novo. **Nunca o descarte na leitura nem na tela (T25):** `{ periodo: ['Noite'] }` viraria `{}`, que são todos os alunos.
+
+### Disparo (T16)
+
+Camadas: `rotas/disparo.ts` (Zod) → `DisparoService` → `DisparoRepository` (Prisma). A `/mudanca-contrato` da T16 alterou só o `openapi.yaml` (0.5.0).
+
+`POST /comunicados/{id}/disparar`, com o corpo `{ "revisado": true }`, devolve `202 { total_envios }`, em mensagens (aluno × canal). Códigos: 202, 400, 401, 404 e 422, nesta ordem de checagem: 400 → 404 → já disparado (202) → 422. O disparo só cria os envios pendentes; quem envia é o worker (T17).
+
+| Ponto | Decisão |
+|---|---|
+| Quem dispara | Só o dono. Para os demais, inclusive o admin, o mesmo 404 de id inexistente |
+| Revisão humana (ADR 0007) | `revisado: true` é obrigatório; ausente ou `false` dá 400. É uma declaração: não detecta um texto alterado em outra aba depois da revisão |
+| 2º disparo | O mesmo 202 e o mesmo `total_envios`, sem gravar nada. Vale para qualquer status diferente de `rascunho`; a T30 reavalia `agendado` |
+| Texto de cada canal | A versão dele, se existir. Sem versão, `conteudo` vira o corpo e `titulo`, o assunto do e-mail, gravados como versão `manual`. Versão de canal não escolhido é ignorada |
+| Versão com campo em branco | Dá `texto_ausente`; não cai no texto manual |
+| Canal sem destinatário | Não impede o disparo, se outro canal tiver algum |
+| Filtro antigo, fora das listas | Não casa com ninguém e dá `sem_destinatarios` |
+
+O 422 é `{ erro: 'disparo_invalido', mensagem, erros }`, com **todas** as pendências, nesta ordem: `titulo_ausente`, `canais_ausentes`, `canal_indisponivel { canal }`, `texto_ausente { canal, campo }`, `sem_destinatarios` e os três códigos do renderizador (T14). O front traduz os códigos (T26).
+
+**Como não duplica:**
+
+- `DisparoRepository.emTransacao` abre uma transação `READ COMMITTED`, e o primeiro comando é um `SELECT … FOR UPDATE` no comunicado, já filtrado pelo dono. O segundo disparo espera, encontra `enviando` e só conta os envios.
+- A chave única de `envios` é a segunda barreira. O `createMany` **não** usa `skipDuplicates`: um par repetido é defeito e desfaz tudo.
+- Toda escrita vem depois de todas as validações, então o 422 não grava nada. Uma falha no meio desfaz versões e envios.
+- **PATCH e DELETE simultâneos:** se chegam durante o disparo, esperam e dão 409, sem mudança no código da T12. Se chegaram antes, o disparo espera e usa os dados novos, ou dá 404.
+- **Congelar as versões** é sair de `rascunho`, sem cópia. **A T22 precisa** bloquear a linha do comunicado com `FOR UPDATE` e conferir `rascunho` antes de gravar uma versão, com o LLM chamado fora dessa transação.
+- **Tempo:** a transação tem limite de 30 s, e a espera por conexão, de 10 s, porque os padrões do Prisma (5 s e 2 s) são curtos. Um teste dispara para 1.000 alunos sintéticos em 2 canais e exige menos de 10 s.
+- **Logs sem PII:** só no disparo novo, `{ evento: 'comunicado_disparado', id_comunicado, id_usuario, total_envios }`. A lista `erros` nunca é logada, porque pode repetir texto do docente.
 
 ### Renderizador (T14)
 
@@ -291,11 +317,9 @@ Módulo puro em `backend/src/dominio/renderizador.ts`: sem Prisma, sem rede e se
   - `analisarTemplate(texto)`: `{ ok:true, placeholders }` ou `{ ok:false, erros }`. Serve também à T21/T22 para conferir as versões geradas.
   - `validarDisparo({ textos, variaveis, alunos })`: validação prévia. `textos` são o `assunto` e o `corpo` de cada versão, com o canal; `alunos` são os destinatários já resolvidos (T13). Bloqueia por placeholder desconhecido, sintaxe inválida, `{prazo}` usado sem valor, ou placeholder usado sem valor para algum aluno; neste caso, o disparo inteiro para, e o erro traz só a contagem de alunos afetados. Placeholder que o texto não usa não exige valor.
   - `renderizar(texto, { aluno, variaveis })`: substitui todas as ocorrências numa passada só (o valor inserido não é lido de novo). Não lança: template inválido ou valor ausente viram `ok:false`. Gera texto puro; escapar HTML é papel do `EmailCanal` (T15), se ele enviar HTML.
-- **Erros sem dado de aluno:** `{ codigo: 'placeholder_desconhecido', placeholder, canal, campo }`, `{ codigo: 'sintaxe_invalida', canal, campo }` e `{ codigo: 'valor_ausente', placeholder, alunos? }`. Nunca trazem nome, id ou outro dado de aluno. Exceção quanto ao texto do docente: em `placeholder_desconhecido`, o campo `placeholder` repete até 40 caracteres (`MAX_NOME_NO_ERRO`) do que estava entre chaves, para o docente achar e corrigir o próprio texto. Não é dado de aluno, mas é texto livre: a T16 devolve esses erros na resposta e **não deve logá-los**.
-- **Contrato que a T16 assume:** dentro da transação do disparo, resolver o filtro em alunos e só então chamar `validarDisparo` com esses alunos. Se der `ok:false`, responder **422 com a lista de erros**, sem criar envios e sem mudar o status do comunicado.
-- **Pontos para a T16/T17:**
-  - `variaveis` deve passar por `esquemaVariaveis` (Zod, em `backend/src/dominio/comunicado.ts`) antes de chegar ao renderizador, como o `ComunicadoService` já faz ao montar o detalhe. O renderizador confia no tipo: se `prazo` não for string, o trim lançaria `TypeError`.
-  - `validarDisparo` com `alunos: []` devolve `ok:true`. O caso "0 destinatários" é responsabilidade da T16.
+- **Erros sem dado de aluno:** `{ codigo: 'placeholder_desconhecido', placeholder, canal, campo }`, `{ codigo: 'sintaxe_invalida', canal, campo }` e `{ codigo: 'valor_ausente', placeholder, alunos? }`. Nunca trazem nome, id ou outro dado de aluno. Exceção quanto ao texto do docente: em `placeholder_desconhecido`, o campo `placeholder` repete até 40 caracteres (`MAX_NOME_NO_ERRO`) do que estava entre chaves, para o docente achar e corrigir o próprio texto. Não é dado de aluno, mas é texto livre: a T16 devolve esses erros na resposta e **não os loga**.
+- **No disparo:** a T16 chama `validarDisparo` dentro da transação, com os alunos já resolvidos. Com `alunos: []`, a função devolve `ok:true`; quem acusa a falta de destinatários é a T16 (ver "Disparo (T16)").
+- **`variaveis` validada antes:** quem chama passa `variaveis` por `esquemaVariaveis` (Zod, em `backend/src/dominio/comunicado.ts`), como fazem a T12 e a T16; a T17 precisa fazer o mesmo. O renderizador confia no tipo: se `prazo` não for string, o trim lançaria `TypeError`.
 - **Para a T17:** o worker chama `renderizar` por envio. `ok:false` (por exemplo, o cadastro do aluno mudou depois do disparo) vira `falha` naquele envio, sem derrubar o lote.
 
 ### CanalEnvio e EmailCanal (T15)
@@ -445,7 +469,7 @@ erDiagram
 |---|---|---|
 | PK `id_usuario`, `id_comunicado` etc. | PK `id`, FK `id_<tabela>` | Convenção definida no bootstrap |
 | `alunos.email` opcional | Obrigatório e único | O cadastro exige confirmação por e-mail (T08) |
-| `titulo` e `conteudo` obrigatórios | Opcionais em `rascunho` e exigidos no disparo | A tela 03 não os coleta. `titulo` vem do assunto do e-mail ou, sem e-mail, do início do prompt |
+| `titulo` e `conteudo` obrigatórios | Opcionais em `rascunho`. No disparo, `titulo` é exigido, e `conteudo`, só se algum canal escolhido não tiver versão (T16) | A tela 03 não os coleta. `titulo` vem do assunto do e-mail ou, sem e-mail, do início do prompt |
 | Sem canais no comunicado | `comunicados.canais` (jsonb) | O rascunho guarda os canais escolhidos antes de existir qualquer versão (T12) |
 | Classe `Destinatario` (entidade do `mvp tcc.odt`) | Tabela `envios` | Cada linha é um destinatário em um canal |
 | `canais.nome` sem restrição | Chave única | O registry de `CanalEnvio` e o seed localizam o canal pelo nome; evita canal duplicado e protege a idempotência de `envios` (`/mudanca-contrato` aprovada em 10/11/2026, T03) |
@@ -593,11 +617,11 @@ sequenceDiagram
 
 ## 7. Disparo e worker
 
-`POST /comunicados/:id/disparar` faz, numa transação:
+`POST /comunicados/:id/disparar` (ver "Disparo (T16)") bloqueia o comunicado e faz, numa transação:
 
 1. resolve o filtro em alunos;
-2. valida que toda variável tem valor para todos esses alunos (`validarDisparo`, que recebe os alunos já resolvidos; ver "Renderizador (T14)");
-3. congela as versões;
+2. valida o comunicado e que toda variável tem valor para todos esses alunos (`validarDisparo`, que recebe os alunos já resolvidos; ver "Renderizador (T14)");
+3. grava como `manual` as versões que faltam e congela todas, ao sair de `rascunho`;
 4. cria os envios pendentes.
 
 O worker renderiza localmente com `renderizar(texto, { aluno, variaveis })`, chama `CanalEnvio.enviar()` e grava o status.
@@ -608,7 +632,7 @@ O worker renderiza localmente com `renderizar(texto, { aluno, variaveis })`, cha
 sequenceDiagram
     actor D as Docente
     participant A as API
-    participant E as EnvioService
+    participant E as DisparoService
     participant B as PostgreSQL
     participant W as Worker
     participant C as CanalEnvio
@@ -618,8 +642,8 @@ sequenceDiagram
     D->>A: POST /comunicados/:id/disparar
     A->>E: Disparar
     E->>B: Transação com resolução dos alunos, validação, congelamento e envios pendentes
-    Note over E,B: A chave única impede envios duplicados
-    E-->>D: Disparo aceito
+    Note over E,B: O bloqueio do comunicado e a chave única impedem envios duplicados
+    E-->>D: Disparo aceito (repetir dá a mesma resposta)
 
     loop Enquanto houver pendentes
         W->>B: Reserva lote com FOR UPDATE SKIP LOCKED

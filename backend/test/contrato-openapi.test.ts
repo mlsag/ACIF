@@ -14,12 +14,14 @@ import { AlunoService } from '../src/services/aluno-service.js';
 import { AuthService } from '../src/services/auth-service.js';
 import { ComunicadoService } from '../src/services/comunicado-service.js';
 import { DestinatarioService } from '../src/services/destinatario-service.js';
+import { DisparoService } from '../src/services/disparo-service.js';
 import { DocenteService } from '../src/services/docente-service.js';
 import { AlunoRepositoryMemoria } from './apoio/aluno-repository-memoria.js';
 import { CanalEmailFalso } from './apoio/canal-falso.js';
 import { CanalRepositoryMemoria } from './apoio/canal-repository-memoria.js';
 import { ComunicadoRepositoryMemoria } from './apoio/comunicado-repository-memoria.js';
 import { exigeSessao, operacoesImplementadas, spec, validarResposta } from './apoio/contrato.js';
+import { DisparoRepositoryMemoria } from './apoio/disparo-repository-memoria.js';
 import { UsuarioRepositoryMemoria } from './apoio/usuario-repository-memoria.js';
 
 const TIMEOUT = 30_000;
@@ -90,6 +92,9 @@ async function criarApp(
       }),
     },
     destinatarios: { destinatarioService: new DestinatarioService(alunos, canais) },
+    disparo: {
+      disparoService: new DisparoService(new DisparoRepositoryMemoria(comunicados, canais, alunos)),
+    },
   });
   await app.ready();
   return { app, comunicados, canais, canalEmail };
@@ -407,6 +412,56 @@ describe('Contrato openapi.yaml x rotas reais (T04)', () => {
     conferir('GET', item, await com(api.get(`/comunicados/${outro.id}`)), 500);
     conferir('DELETE', item, await com(api.delete(`/comunicados/${outro.id}`)), 204);
     conferir('DELETE', item, await com(api.delete(`/comunicados/${outro.id}`)), 404);
+  });
+
+  // Usa o aluno confirmado no teste de alunos.
+  it('disparo', async () => {
+    const api = request(ctx.app.server);
+    const rota = '/comunicados/{id}/disparar';
+    const criar = async (corpo: object) =>
+      (await api.post('/comunicados').set('Cookie', cookieDocente).send(corpo)).body.id as number;
+    const disparar = (id: number, corpo: object = { revisado: true }) =>
+      api.post(`/comunicados/${id}/disparar`).set('Cookie', cookieDocente).send(corpo);
+    const valido = { titulo: 'Aviso', conteudo: 'Olá, {nome_aluno}!', canais: ['email'] };
+
+    const id = await criar(valido);
+    conferir('POST', rota, await disparar(id, { revisado: false }), 400);
+    conferir('POST', rota, await api.post(`/comunicados/${id}/disparar`).send({}), 401);
+    conferir('POST', rota, await disparar(999), 404);
+    const xml = disparar(id).set('Content-Type', 'application/xml').send('<x/>');
+    conferir('POST', rota, await xml, 415, true);
+    const aceito = await disparar(id);
+    conferir('POST', rota, aceito, 202);
+    const repetido = await disparar(id);
+    conferir('POST', rota, repetido, 202);
+    expect(repetido.body).toEqual(aceito.body);
+
+    // Cada código do 422 é exercitado contra o schema.
+    const invalidos = [
+      {},
+      { canais: ['email'], filtro_destinatarios: { ids_alunos: [999] } },
+      { ...valido, conteudo: '{fulano} {prazo} {' },
+      { ...valido, canais: ['whatsapp'] },
+    ];
+    const ids = await Promise.all(invalidos.map(criar));
+    const codigos = new Set<string>();
+    ctx.canais.canais.set('whatsapp', false);
+    for (const invalido of ids) {
+      const resposta = await disparar(invalido);
+      conferir('POST', rota, resposta, 422);
+      for (const { codigo } of resposta.body.erros as { codigo: string }[]) codigos.add(codigo);
+    }
+    ctx.canais.restaurar();
+    expect([...codigos].sort()).toEqual([
+      'canais_ausentes',
+      'canal_indisponivel',
+      'placeholder_desconhecido',
+      'sem_destinatarios',
+      'sintaxe_invalida',
+      'texto_ausente',
+      'titulo_ausente',
+      'valor_ausente',
+    ]);
   });
 
   it(

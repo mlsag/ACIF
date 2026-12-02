@@ -150,4 +150,10 @@ export const handlers = [
     if (!comunicado(Number(params.id))) return response(404).json(ERROS_MOCK.naoEncontrado);
     return response(204).empty();
   }),
+
+  // Sem estado: o comunicado continua rascunho. Um envio por e-mail para cada aluno do mock.
+  http.post('/comunicados/{id}/disparar', ({ params, response }) => {
+    if (!comunicado(Number(params.id))) return response(404).json(ERROS_MOCK.naoEncontrado);
+    return response(202).json({ total_envios: ALUNOS_MOCK.length });
+  }),
 ];

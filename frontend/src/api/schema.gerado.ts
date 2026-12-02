@@ -399,16 +399,22 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Dispara o comunicado (planejado)
-         * @description Planejado (T16). Numa transação: resolve o filtro em alunos, valida os placeholders
-         *     (`validarDisparo`), congela as versões e cria os envios pendentes. A chave única
-         *     (comunicado, aluno, canal) impede envios duplicados. Exige `titulo`, `conteudo` e ao menos
-         *     um canal ativo. Se a validação falhar, 422 com a lista de erros do renderizador, sem criar
-         *     envios e sem mudar o status. Os erros não trazem dado de aluno, mas podem repetir texto do
-         *     docente: não devem ser logados.
+         * Dispara o comunicado (idempotente)
+         * @description Só o dono dispara; comunicado de outro usuário, mesmo para o admin, dá o mesmo 404 de id
+         *     inexistente. Exige `revisado: true`: a revisão humana é obrigatória antes do disparo.
          *
-         *     Pendente (T16): a resposta do 2º disparo (409 ou o mesmo 202); o caso de 0 destinatários;
-         *     o código de erro para título, conteúdo ou canal ausentes ou canal inativo.
+         *     Numa transação: bloqueia o comunicado, resolve os destinatários como em
+         *     POST /destinatarios/previa, valida tudo, congela os textos, cria os envios pendentes e muda
+         *     o status para `enviando`. Com qualquer pendência, 422 com a lista completa; nada é gravado.
+         *
+         *     Texto de cada canal: a versão dele, se existir. Sem versão, vale o texto manual do
+         *     comunicado: `conteudo` como corpo e `titulo` como assunto do e-mail, gravados como versão
+         *     `manual`. Canal sem nenhum destinatário não impede o disparo, se outro canal tiver.
+         *
+         *     Comunicado já disparado responde 202 com o mesmo `total_envios`, sem criar nem reenviar
+         *     nada. A partir do disparo, PATCH e DELETE dão 409.
+         *
+         *     Ordem das checagens: 400 → 404 → já disparado (202) → 422.
          */
         post: operations["dispararComunicado"];
         delete?: never;
@@ -463,6 +469,8 @@ export interface components {
         NomeCanal: "email" | "whatsapp";
         /** @enum {string} */
         OrigemVersao: "ia" | "manual";
+        /** @enum {string} */
+        CampoTexto: "assunto" | "corpo";
         /**
          * @description Lista única de `alunos.curso` (backend/src/dominio/valores.ts).
          * @enum {string}
@@ -689,6 +697,17 @@ export interface components {
             assunto?: string | null;
             corpo_template?: string;
         };
+        PedidoDisparo: {
+            /**
+             * @description Quem dispara declara que revisou os textos de todos os canais.
+             * @constant
+             */
+            revisado: true;
+        };
+        DisparoAceito: {
+            /** @description Mensagens criadas no disparo (aluno × canal). */
+            total_envios: number;
+        };
         /** @description Erro da validação prévia (T14). Nunca traz dado de aluno. */
         ErroRenderizador: {
             /** @constant */
@@ -696,14 +715,12 @@ export interface components {
             /** @description Até 40 caracteres do texto do docente entre chaves. */
             placeholder: string;
             canal: components["schemas"]["NomeCanal"];
-            /** @enum {string} */
-            campo: "assunto" | "corpo";
+            campo: components["schemas"]["CampoTexto"];
         } | {
             /** @constant */
             codigo: "sintaxe_invalida";
             canal: components["schemas"]["NomeCanal"];
-            /** @enum {string} */
-            campo: "assunto" | "corpo";
+            campo: components["schemas"]["CampoTexto"];
         } | {
             /** @constant */
             codigo: "valor_ausente";
@@ -712,11 +729,29 @@ export interface components {
             /** @description Só a contagem de alunos afetados. */
             alunos?: number;
         };
+        /**
+         * @description Pendência do próprio comunicado. `sem_destinatarios`: nenhum aluno ativo com contato válido
+         *     nos canais escolhidos. `texto_ausente`: o canal não tem versão nem `conteudo`, ou a versão
+         *     está com o campo vazio. `canal_indisponivel`: canal ausente da tabela `canais` ou inativo.
+         */
+        ErroConteudoDisparo: {
+            /** @enum {string} */
+            codigo: "titulo_ausente" | "canais_ausentes" | "sem_destinatarios";
+        } | {
+            /** @constant */
+            codigo: "canal_indisponivel";
+            canal: components["schemas"]["NomeCanal"];
+        } | {
+            /** @constant */
+            codigo: "texto_ausente";
+            canal: components["schemas"]["NomeCanal"];
+            campo: components["schemas"]["CampoTexto"];
+        };
         ErroDisparoInvalido: {
             /** @constant */
             erro: "disparo_invalido";
             mensagem: string;
-            erros: components["schemas"]["ErroRenderizador"][];
+            erros: (components["schemas"]["ErroConteudoDisparo"] | components["schemas"]["ErroRenderizador"])[];
         };
         ResumoEnvios: {
             status: components["schemas"]["StatusComunicado"];
@@ -904,6 +939,33 @@ export interface components {
                  *     }
                  */
                 "application/json": components["schemas"]["ErroCanalIndisponivel"];
+            };
+        };
+        /**
+         * @description O comunicado tem pendências; nada foi gravado. Os itens não trazem dado de aluno, mas
+         *     `placeholder` pode repetir texto do docente: não devem ser logados.
+         */
+        DisparoInvalido: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "erro": "disparo_invalido",
+                 *       "mensagem": "O comunicado ainda não pode ser disparado. Corrija os itens indicados.",
+                 *       "erros": [
+                 *         {
+                 *           "codigo": "titulo_ausente"
+                 *         },
+                 *         {
+                 *           "codigo": "valor_ausente",
+                 *           "placeholder": "prazo"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["ErroDisparoInvalido"];
             };
         };
         /** @description RA ou e-mail de um cadastro já confirmado (não diz qual) */
@@ -1761,32 +1823,37 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "revisado": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["PedidoDisparo"];
+            };
+        };
         responses: {
-            /** @description Disparo aceito; o worker envia em segundo plano */
+            /** @description Disparo aceito, agora ou antes; o worker envia em segundo plano */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        total_envios: number;
-                    };
+                    /**
+                     * @example {
+                     *       "total_envios": 4
+                     *     }
+                     */
+                    "application/json": components["schemas"]["DisparoAceito"];
                 };
             };
             400: components["responses"]["RequisicaoInvalida"];
             401: components["responses"]["NaoAutenticado"];
             404: components["responses"]["NaoEncontrado"];
-            /** @description Placeholders inválidos ou sem valor; nada foi criado */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErroDisparoInvalido"];
-                };
-            };
+            422: components["responses"]["DisparoInvalido"];
             500: components["responses"]["ErroInterno"];
+            default: components["responses"]["OutroErroCliente"];
         };
     };
     resumoEnvios: {
