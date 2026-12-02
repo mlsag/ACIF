@@ -1,3 +1,4 @@
+import type { FiltroDestinatarios } from '../dominio/comunicado.js';
 import type { Curso, Periodo, Termo } from '../dominio/valores.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from './prisma.js';
@@ -21,6 +22,29 @@ export interface AlunoConfirmacao {
   email_confirmado_em: Date | null;
 }
 
+/** Item da busca (T09). Sem e-mail, telefone, situação e datas, por minimização (LGPD). */
+export interface AlunoResumo {
+  id: number;
+  ra: string;
+  nome: string;
+  curso: string;
+  turma: string | null;
+  periodo: string;
+  termo: string;
+}
+
+export interface CriteriosBusca {
+  /** `null` não filtra. */
+  filtro: FiltroDestinatarios | null;
+  /** Trecho do nome ou do RA. Vazio não busca. */
+  busca: string;
+}
+
+export interface PaginaAlunosRegistros {
+  itens: AlunoResumo[];
+  total: number;
+}
+
 export interface AlunoRepository {
   /**
    * Grava um aluno pendente (inativo, e-mail não confirmado), com `agora` como data do cadastro e do
@@ -39,6 +63,53 @@ export interface AlunoRepository {
    * se alterou: um aluno já confirmado, mesmo desativado depois, nunca é reativado por aqui.
    */
   confirmarEmail(id: number, dataCadastro: Date, agora: Date): Promise<boolean>;
+  /** Só alunos ativos e confirmados, por nome (sem diferença de acento e caixa) e depois por id. */
+  buscar(
+    criterios: CriteriosBusca,
+    pular: number,
+    quantidade: number,
+  ): Promise<PaginaAlunosRegistros>;
+}
+
+/** Sem acento e em minúsculas. NFD separa o acento da letra; o replace o remove. */
+export function normalizarTexto(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+/** Palavras da busca, normalizadas e sem repetição. Todas precisam aparecer no nome ou no RA. */
+export function palavrasDaBusca(busca: string): string[] {
+  const palavras = [...new Set(normalizarTexto(busca).split(/\s+/).filter(Boolean))];
+  // Só acentos soltos somem na normalização: busca o texto cru, que não acha ninguém, em vez de todos.
+  return palavras.length > 0 || !busca.trim() ? palavras : [busca.trim()];
+}
+
+/**
+ * O mesmo que `normalizarTexto`, em SQL. Dispensa a extensão `unaccent`. Também serve à ordem: com a
+ * collation da imagem alpine, um `ORDER BY nome` poria "Álvaro" depois de "Zélia".
+ */
+const NOME_NORMALIZADO = Prisma.raw(
+  `lower(regexp_replace(normalize(nome, NFD), '[\\u0300-\\u036f]', '', 'g'))`,
+);
+
+/**
+ * Única definição de quem pode receber comunicados: ativo, com o e-mail confirmado e dentro do
+ * filtro. Campos combinam com E; valores de um campo, com OU; campo vazio não filtra.
+ */
+export function condicaoAlunosAtivos(filtro: FiltroDestinatarios | null): Prisma.Sql {
+  const partes = [Prisma.sql`ativo AND email_confirmado_em IS NOT NULL`];
+  if (filtro && 'ids_alunos' in filtro) {
+    partes.push(Prisma.sql`id = ANY(${filtro.ids_alunos}::int[])`);
+  } else if (filtro) {
+    const { curso, periodo, turma, termo } = filtro;
+    if (curso?.length) partes.push(Prisma.sql`curso = ANY(${curso}::text[])`);
+    if (periodo?.length) partes.push(Prisma.sql`periodo = ANY(${periodo}::text[])`);
+    if (turma?.length) partes.push(Prisma.sql`turma = ANY(${turma}::text[])`);
+    if (termo?.length) partes.push(Prisma.sql`termo = ANY(${termo}::text[])`);
+  }
+  return Prisma.join(partes, ' AND ');
 }
 
 const camposConfirmacao = {
@@ -125,5 +196,32 @@ export class PrismaAlunoRepository implements AlunoRepository {
       data: { email_confirmado_em: agora, ativo: true },
     });
     return count > 0;
+  }
+
+  async buscar(
+    { filtro, busca }: CriteriosBusca,
+    pular: number,
+    quantidade: number,
+  ): Promise<PaginaAlunosRegistros> {
+    const where = Prisma.join(
+      [
+        condicaoAlunosAtivos(filtro),
+        // strpos, e não LIKE: `%` e `_` digitados são texto comum.
+        ...palavrasDaBusca(busca).map(
+          (p) => Prisma.sql`(strpos(${NOME_NORMALIZADO}, ${p}) > 0 OR strpos(lower(ra), ${p}) > 0)`,
+        ),
+      ],
+      ' AND ',
+    );
+    const [itens, contagem] = await this.prisma.$transaction([
+      this.prisma.$queryRaw<AlunoResumo[]>`
+        SELECT id, ra, nome, curso, turma, periodo, termo FROM alunos
+        WHERE ${where}
+        ORDER BY ${NOME_NORMALIZADO}, id
+        LIMIT ${quantidade} OFFSET ${pular}`,
+      this.prisma.$queryRaw<{ total: number }[]>`
+        SELECT count(*)::int AS total FROM alunos WHERE ${where}`,
+    ]);
+    return { itens, total: contagem[0]!.total };
   }
 }

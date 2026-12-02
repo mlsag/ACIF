@@ -1,5 +1,6 @@
-// Testes do cadastro público de aluno (T08) sem banco: repositório em memória e canal de e-mail falso.
-// O critério 2 (duplicado), que depende das chaves únicas, está em test/db/aluno-repository.test.ts.
+// Testes do cadastro público (T08) e da busca (T09) de alunos, sem banco: repositório em memória e canal de e-mail falso.
+// O que depende do banco está em test/db: chaves únicas (T08) em aluno-repository.test.ts, filtro, busca
+// e paginação (T09) em aluno-busca.test.ts.
 
 import type { FastifyInstance } from 'fastify';
 import request from 'supertest';
@@ -53,6 +54,7 @@ const corpoValido = {
 
 let app: FastifyInstance;
 let repo: AlunoRepositoryMemoria;
+let usuarios: UsuarioRepositoryMemoria;
 let canal: CanalEmailFalso;
 let agora: Date;
 let linhasLog: string[];
@@ -62,7 +64,7 @@ async function criarApp(rateLimitMax = 1000): Promise<void> {
   canal = new CanalEmailFalso();
   agora = INICIO;
   linhasLog = [];
-  const usuarios = new UsuarioRepositoryMemoria();
+  usuarios = new UsuarioRepositoryMemoria();
   // Admin com o mesmo id do primeiro aluno, para provar que os tokens não se confundem.
   usuarios.adicionar({
     id: 1,
@@ -406,6 +408,118 @@ describe('validação do cadastro', () => {
     for (const invalido of [...invalidos, `+55119${zeros}0`]) {
       expect(ler(invalido).success).toBe(false);
     }
+  });
+});
+
+describe('busca de alunos (T09)', () => {
+  const CHAVES = ['curso', 'id', 'nome', 'periodo', 'ra', 'termo', 'turma'];
+  const sessao = (id: number, papel: 'admin' | 'docente') =>
+    `acif_sessao=${app.jwt.sign({ sub: String(id), papel })}`;
+  const buscar = (corpo?: unknown, cookie = sessao(2, 'docente')) =>
+    request(app.server)
+      .post('/alunos/busca')
+      .set('Cookie', cookie)
+      .send(corpo as object);
+
+  beforeEach(async () => {
+    usuarios.adicionar({
+      id: 2,
+      nome: 'Docente Sintético T09',
+      email: 'docente.t09@example.com',
+      senha: 'hash-nao-usado',
+      ativo: true,
+      papel: 'docente',
+      status_aprovacao: 'aprovado',
+    });
+    await cadastrar();
+    await confirmar(canal.ultimoToken());
+  });
+
+  it('critério 3: docente e admin aprovados recebem 200', async () => {
+    expect((await buscar({})).status).toBe(200);
+    expect((await buscar({}, sessao(1, 'admin'))).status).toBe(200);
+  });
+
+  it('critério 3: sem cookie, o 401 vem antes da validação do corpo', async () => {
+    for (const corpo of [{}, { por_pagina: 51 }]) {
+      const resposta = await request(app.server).post('/alunos/busca').send(corpo);
+      expect(resposta.status).toBe(401);
+      expect(resposta.body).toEqual(RESPOSTA_NAO_AUTENTICADO);
+    }
+  });
+
+  it.each([
+    ['pendente', { status_aprovacao: 'pendente' }],
+    ['bloqueado', { status_aprovacao: 'bloqueado' }],
+    ['inativo', { ativo: false }],
+  ] as const)('critério 3: docente %s com sessão aberta: 401', async (_caso, mudanca) => {
+    const cookie = sessao(2, 'docente');
+    expect((await buscar({}, cookie)).status).toBe(200);
+    usuarios.atualizar(2, mudanca);
+    const resposta = await buscar({}, cookie);
+    expect(resposta.status).toBe(401);
+    expect(resposta.body).toEqual(RESPOSTA_NAO_AUTENTICADO);
+  });
+
+  it('o item tem exatamente 7 campos, sem e-mail nem telefone', async () => {
+    const { body } = await buscar({});
+    expect(body).toMatchObject({ pagina: 1, por_pagina: 20, total: 1 });
+    expect(Object.keys((body as { itens: object[] }).itens[0]!).sort()).toEqual(CHAVES);
+  });
+
+  it.each([
+    ['sem corpo', undefined],
+    ['filtro e busca null', { filtro: null, busca: null }],
+    ['filtro vazio e busca em branco', { filtro: {}, busca: '   ' }],
+    ['lista vazia no filtro', { filtro: { curso: [] } }],
+  ])('%s: não filtra', async (_caso, corpo) => {
+    const resposta = await buscar(corpo);
+    expect(resposta.status).toBe(200);
+    expect(resposta.body).toMatchObject({ total: 1 });
+  });
+
+  it.each([
+    ['51 por página', { por_pagina: 51 }],
+    ['0 por página', { por_pagina: 0 }],
+    ['página 0', { pagina: 0 }],
+    ['página acima do teto', { pagina: 100_001 }],
+    ['página em texto', { pagina: '1' }],
+    ['página decimal', { pagina: 1.5 }],
+    ['busca longa', { busca: 'a'.repeat(121) }],
+    ['busca com NUL', { busca: 'a\0b' }],
+    ['busca numérica', { busca: 123 }],
+    ['filtro com NUL', { filtro: { turma: ['a\0b'] } }],
+    ['filtro por ids', { filtro: { ids_alunos: [1] } }],
+    ['campo desconhecido no filtro', { filtro: { email: ['x'] } }],
+    ['chave extra', { ativo: false }],
+    ['lista no corpo', []],
+  ])('%s: 400 genérico', async (_caso, corpo) => {
+    const resposta = await buscar(corpo);
+    expect(resposta.status).toBe(400);
+    expect(resposta.body).toEqual(RESPOSTA_CORPO_INVALIDO);
+  });
+
+  it('GET /alunos e GET /alunos/busca não existem', async () => {
+    for (const caminho of ['/alunos', '/alunos/busca']) {
+      const resposta = await request(app.server).get(caminho).set('Cookie', sessao(2, 'docente'));
+      expect(resposta.status).toBe(404);
+    }
+  });
+
+  it('o RA e o nome buscados não vão para o log, nem com erro 400 ou 500', async () => {
+    const { ra, nome } = corpoValido;
+    for (const busca of [ra, nome]) {
+      expect((await buscar({ busca })).body).toMatchObject({ total: 1 });
+      expect((await buscar({ busca, por_pagina: 51 })).status).toBe(400);
+    }
+    repo.buscar = async ({ busca }) => {
+      throw new Error(`falha ao buscar ${busca}`);
+    };
+    for (const busca of [ra, nome]) expect((await buscar({ busca })).status).toBe(500);
+
+    const log = linhasLog.join('\n');
+    expect(log).toContain('/alunos/busca');
+    for (const proibido of [ra, nome, '@example.com']) expect(log).not.toContain(proibido);
   });
 });
 

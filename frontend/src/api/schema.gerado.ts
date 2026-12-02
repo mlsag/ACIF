@@ -274,23 +274,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/alunos": {
+    "/alunos/busca": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Lista alunos com filtros, busca e paginação (planejado)
-         * @description Planejado (T09). Exige sessão de usuário aprovado. Por minimização (LGPD), o item não traz
-         *     e-mail nem telefone.
-         *
-         *     Pendente (T09): se a lista inclui alunos inativos; ordem.
-         */
-        get: operations["listarAlunos"];
+        get?: never;
         put?: never;
-        post?: never;
+        /**
+         * Lista alunos ativos com filtro, busca por RA ou nome e paginação
+         * @description Para docente e admin. Só alunos ativos, com o e-mail confirmado. Por minimização (LGPD), o
+         *     item não traz e-mail nem telefone. É POST, sem alterar nada, para o RA e o nome buscados
+         *     não irem para a URL.
+         *
+         *     `busca`: sem diferença de acentos nem de maiúsculas. Cada palavra precisa aparecer no nome
+         *     ou no RA. `filtro` e `busca` combinam com E. Com `{}`, devolve a primeira página de todos.
+         *
+         *     Ordem alfabética por `nome`, também sem diferença de acentos e maiúsculas, e depois por
+         *     `id`. Página além do total devolve `itens: []` com o `total` real.
+         */
+        post: operations["buscarAlunos"];
         delete?: never;
         options?: never;
         head?: never;
@@ -608,6 +613,17 @@ export interface components {
             pagina: number;
             por_pagina: number;
             total: number;
+        };
+        /** @description Objeto estrito: qualquer outra chave dá 400. */
+        BuscaAlunos: {
+            /** @description Null ou sem critério, não filtra. */
+            filtro?: components["schemas"]["FiltroTurma"] | null;
+            /** @description Trecho do nome ou do RA. Com trim; vazia ou null, não busca. */
+            busca?: string | null;
+            /** @default 1 */
+            pagina: number;
+            /** @default 20 */
+            por_pagina: number;
         };
         /** @description Sem e-mail e telefone (minimização). */
         AlunoResumo: {
@@ -1525,26 +1541,33 @@ export interface operations {
             default: components["responses"]["OutroErroCliente"];
         };
     };
-    listarAlunos: {
+    buscarAlunos: {
         parameters: {
-            query?: {
-                curso?: components["schemas"]["Curso"];
-                periodo?: components["schemas"]["Periodo"];
-                turma?: string;
-                termo?: components["schemas"]["Termo"];
-                /**
-                 * @description Trecho do RA ou do nome. É dado pessoal na URL: não vai para o log da API, mas pode ficar
-                 *     no histórico do navegador. Pendente (T09): manter na query ou levar para o corpo.
-                 */
-                busca?: string;
-                pagina?: components["parameters"]["Pagina"];
-                por_pagina?: components["parameters"]["PorPagina"];
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "filtro": {
+                 *         "curso": [
+                 *           "Gestão Empresarial"
+                 *         ],
+                 *         "termo": [
+                 *           "4"
+                 *         ]
+                 *       },
+                 *       "busca": "sintetico",
+                 *       "pagina": 1,
+                 *       "por_pagina": 20
+                 *     }
+                 */
+                "application/json": components["schemas"]["BuscaAlunos"];
+            };
+        };
         responses: {
             /** @description Página de alunos */
             200: {
@@ -1552,12 +1575,31 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "itens": [
+                     *         {
+                     *           "id": 10,
+                     *           "ra": "SINT0010",
+                     *           "nome": "Aluno Sintético 10",
+                     *           "curso": "Gestão Empresarial",
+                     *           "turma": "B",
+                     *           "periodo": "Noturno",
+                     *           "termo": "4"
+                     *         }
+                     *       ],
+                     *       "pagina": 1,
+                     *       "por_pagina": 20,
+                     *       "total": 1
+                     *     }
+                     */
                     "application/json": components["schemas"]["PaginaAlunos"];
                 };
             };
             400: components["responses"]["RequisicaoInvalida"];
             401: components["responses"]["NaoAutenticado"];
             500: components["responses"]["ErroInterno"];
+            default: components["responses"]["OutroErroCliente"];
         };
     };
     previaDestinatarios: {

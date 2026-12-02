@@ -114,6 +114,16 @@ describe('Mocks MSW x openapi.yaml (T04)', () => {
     conferir('POST', confirmacao, await com('outro'), 422);
   });
 
+  it('busca de alunos responde conforme o contrato', async () => {
+    const busca = '/alunos/busca' as const;
+    conferir('POST', busca, await cliente.POST(busca), 200);
+    const achados = await cliente.POST(busca, {
+      body: { busca: 'sint0010', pagina: 1, por_pagina: 20 },
+    });
+    conferir('POST', busca, achados, 200);
+    expect(achados.data).toMatchObject({ itens: [{ ra: 'SINT0010' }], total: 1 });
+  });
+
   it('comunicados respondem conforme o contrato', async () => {
     conferir(
       'POST',

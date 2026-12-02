@@ -1,7 +1,11 @@
-import type {
-  AlunoConfirmacao,
-  AlunoRepository,
-  NovoAluno,
+import {
+  normalizarTexto,
+  palavrasDaBusca,
+  type AlunoConfirmacao,
+  type AlunoRepository,
+  type CriteriosBusca,
+  type NovoAluno,
+  type PaginaAlunosRegistros,
 } from '../../src/repositories/aluno-repository.js';
 
 export type AlunoMemoria = NovoAluno &
@@ -65,5 +69,40 @@ export class AlunoRepositoryMemoria implements AlunoRepository {
     }
     this.atualizar(id, { email_confirmado_em: agora, ativo: true });
     return true;
+  }
+
+  async buscar(
+    { filtro, busca }: CriteriosBusca,
+    pular: number,
+    quantidade: number,
+  ): Promise<PaginaAlunosRegistros> {
+    const casaFiltro = (a: AlunoMemoria) => {
+      if (!filtro) return true;
+      if ('ids_alunos' in filtro) return filtro.ids_alunos.includes(a.id);
+      return (['curso', 'periodo', 'turma', 'termo'] as const).every((campo) => {
+        const valores = filtro[campo];
+        return !valores?.length || valores.includes(a[campo] ?? '');
+      });
+    };
+    const palavras = palavrasDaBusca(busca);
+    const achados = [...this.alunos.values()]
+      .filter((a) => a.ativo && a.email_confirmado_em && casaFiltro(a))
+      .map((a) => ({ aluno: a, nome: normalizarTexto(a.nome), ra: a.ra.toLowerCase() }))
+      .filter(({ nome, ra }) => palavras.every((p) => nome.includes(p) || ra.includes(p)))
+      .sort((a, b) => (a.nome < b.nome ? -1 : a.nome > b.nome ? 1 : a.aluno.id - b.aluno.id));
+    return {
+      itens: achados
+        .slice(pular, pular + quantidade)
+        .map(({ aluno: { id, ra, nome, curso, turma, periodo, termo } }) => ({
+          id,
+          ra,
+          nome,
+          curso,
+          turma,
+          periodo,
+          termo,
+        })),
+      total: achados.length,
+    };
   }
 }

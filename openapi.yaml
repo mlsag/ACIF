@@ -7,15 +7,15 @@
 openapi: 3.1.1
 info:
   title: ACIF — App de Comunicação Interna Fatec
-  version: 0.2.0
+  version: 0.3.0
   description: |
     API do ACIF. Sessão em cookie httpOnly `acif_sessao` (JWT HS256, 8h), aceito só no cookie.
 
     - Erros das operações no formato `{ erro, mensagem }`, sem detalhar o campo inválido nem ecoar
       dados da requisição. Rota inexistente dá 404 `nao_encontrado` e URL malformada dá 400
       `requisicao_invalida`, no mesmo formato.
-    - Credenciais e dados de cadastro só no corpo JSON. A query leva filtros e paginação; o log da
-      API guarda a URL sem a query string.
+    - Credenciais, dados de cadastro e busca por RA ou nome só no corpo JSON. A query leva
+      paginação e filtros sem dado pessoal; o log da API guarda a URL sem a query string.
     - Textos passam por trim antes da validação: os limites valem para o texto já sem espaços nas
       pontas, exceto a senha, que não sofre trim.
     - `x-acif-status: implementado` descreve o código atual; `planejado` é contrato aprovado mas
@@ -567,51 +567,36 @@ paths:
         default:
           $ref: '#/components/responses/OutroErroCliente'
 
-  /alunos:
-    get:
+  /alunos/busca:
+    post:
       tags: [alunos]
-      operationId: listarAlunos
-      summary: Lista alunos com filtros, busca e paginação (planejado)
+      operationId: buscarAlunos
+      summary: Lista alunos ativos com filtro, busca por RA ou nome e paginação
       description: |
-        Planejado (T09). Exige sessão de usuário aprovado. Por minimização (LGPD), o item não traz
-        e-mail nem telefone.
+        Para docente e admin. Só alunos ativos, com o e-mail confirmado. Por minimização (LGPD), o
+        item não traz e-mail nem telefone. É POST, sem alterar nada, para o RA e o nome buscados
+        não irem para a URL.
 
-        Pendente (T09): se a lista inclui alunos inativos; ordem.
-      x-acif-status: planejado
+        `busca`: sem diferença de acentos nem de maiúsculas. Cada palavra precisa aparecer no nome
+        ou no RA. `filtro` e `busca` combinam com E. Com `{}`, devolve a primeira página de todos.
+
+        Ordem alfabética por `nome`, também sem diferença de acentos e maiúsculas, e depois por
+        `id`. Página além do total devolve `itens: []` com o `total` real.
+      x-acif-status: implementado
       x-acif-task: T09
-      parameters:
-        - name: curso
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/Curso'
-        - name: periodo
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/Periodo'
-        - name: turma
-          in: query
-          required: false
-          schema:
-            type: string
-            maxLength: 20
-        - name: termo
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/Termo'
-        - name: busca
-          in: query
-          required: false
-          description: |
-            Trecho do RA ou do nome. É dado pessoal na URL: não vai para o log da API, mas pode ficar
-            no histórico do navegador. Pendente (T09): manter na query ou levar para o corpo.
-          schema:
-            type: string
-            maxLength: 120
-        - $ref: '#/components/parameters/Pagina'
-        - $ref: '#/components/parameters/PorPagina'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BuscaAlunos'
+            example:
+              filtro:
+                curso: [Gestão Empresarial]
+                termo: ['4']
+              busca: sintetico
+              pagina: 1
+              por_pagina: 20
       responses:
         '200':
           description: Página de alunos
@@ -619,12 +604,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaginaAlunos'
+              example:
+                itens:
+                  - id: 10
+                    ra: SINT0010
+                    nome: Aluno Sintético 10
+                    curso: Gestão Empresarial
+                    turma: B
+                    periodo: Noturno
+                    termo: '4'
+                pagina: 1
+                por_pagina: 20
+                total: 1
         '400':
           $ref: '#/components/responses/RequisicaoInvalida'
         '401':
           $ref: '#/components/responses/NaoAutenticado'
         '500':
           $ref: '#/components/responses/ErroInterno'
+        default:
+          $ref: '#/components/responses/OutroErroCliente'
 
   /destinatarios/previa:
     post:
@@ -1369,10 +1368,35 @@ components:
         total:
           type: integer
 
+    BuscaAlunos:
+      type: object
+      description: 'Objeto estrito: qualquer outra chave dá 400.'
+      additionalProperties: false
+      properties:
+        filtro:
+          description: Null ou sem critério, não filtra.
+          oneOf:
+            - $ref: '#/components/schemas/FiltroTurma'
+            - type: 'null'
+        busca:
+          type: [string, 'null']
+          maxLength: 120
+          description: Trecho do nome ou do RA. Com trim; vazia ou null, não busca.
+        pagina:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          default: 1
+        por_pagina:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 20
     AlunoResumo:
       type: object
       description: Sem e-mail e telefone (minimização).
       required: [id, ra, nome, curso, turma, periodo, termo]
+      additionalProperties: false
       properties:
         id:
           type: integer
@@ -1391,6 +1415,7 @@ components:
     PaginaAlunos:
       type: object
       required: [itens, pagina, por_pagina, total]
+      additionalProperties: false
       properties:
         itens:
           type: array

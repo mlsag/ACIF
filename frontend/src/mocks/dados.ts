@@ -2,6 +2,7 @@
 // "Sintético" e nenhum telefone ou número fictício (regra 7). Os tipos vêm do openapi.yaml.
 
 import type {
+  AlunoResumo,
   ComunicadoDetalhe,
   ComunicadoResumo,
   Docente,
@@ -29,6 +30,27 @@ export const DOCENTES_MOCK: Docente[] = [
     email: 'pendente.mock@example.com',
     status_aprovacao: 'pendente',
     data_cadastro: '2026-11-12T10:00:00.000Z',
+  },
+];
+
+export const ALUNOS_MOCK: AlunoResumo[] = [
+  {
+    id: 10,
+    ra: 'SINT0010',
+    nome: 'Aluno Sintético 10',
+    curso: 'Gestão Empresarial',
+    turma: 'B',
+    periodo: 'Noturno',
+    termo: '4',
+  },
+  {
+    id: 11,
+    ra: 'SINT0011',
+    nome: 'Aluno Sintético 11',
+    curso: 'Mecatrônica Industrial',
+    turma: null,
+    periodo: 'Matutino',
+    termo: '5',
   },
 ];
 
