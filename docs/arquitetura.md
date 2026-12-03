@@ -111,7 +111,7 @@ openapi.yaml  contrato HTTP da API (T04)
 
 - **CI** (`.github/workflows/ci.yml`), sem segredos e com dois jobs:
   - `checks`: lint, typecheck, testes e build, com um serviço PostgreSQL só para os testes de integração (banco `acif_test`, desde a T03). Desde a T04, o lint inclui o do `openapi.yaml` (Redocly), e um passo regenera os tipos da API e falha se `frontend/src/api/schema.gerado.ts` estiver desatualizado.
-  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir; desde a T09, a busca de alunos: 401 sem cookie, RA em minúsculas, nome sem acento, filtro e log da API sem o RA buscado.
+  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir; desde a T09, a busca de alunos: 401 sem cookie, RA em minúsculas, nome sem acento, filtro e log da API sem o RA buscado; desde a T13, a prévia de destinatários: 400 sem o campo do filtro, e a contagem de todos e por período.
 - As imagens de produção, o backup e a retomada do worker ficam para a T34.
 
 ### Contrato da API (T04)
@@ -123,13 +123,12 @@ O contrato HTTP fica em [`openapi.yaml`](../openapi.yaml), na raiz, em OpenAPI 3
 
   | Operação planejada | Task | Pendente |
   |---|---|---|
-  | `POST /destinatarios/previa` `{ filtro_destinatarios, canais }` → `{ total, por_canal }` | T13 | semântica exata de `total` e `por_canal` |
   | `POST /comunicados/{id}/gerar` → `200 { versoes }` ou `503 ia_indisponivel` | T22 | sobrescrever versões editadas; sem `prompt_original` ou fora de rascunho; destino do `variaveis.prazo` devolvido pelo LLM |
   | `PATCH /comunicados/{id}/versoes/{canal}` | T22, T23 | como a versão manual é criada quando a IA falha; limites do `corpo_template`; resposta para versão inexistente |
   | `POST /comunicados/{id}/disparar` → `202 { total_envios }` ou `422 disparo_invalido` com os erros do renderizador | T16 | resposta do 2º disparo (409 ou o mesmo 202); 0 destinatários; erro para título, conteúdo ou canal ausentes; canal inativo no disparo |
   | `GET /comunicados/{id}/envios/resumo` → `{ status, contagem, falhas }` | T18 | dados do aluno em cada falha (PII); paginação das falhas |
 
-- **Fora da v0:** a configuração de e-mail e WhatsApp (T42), que exige `/mudanca-contrato`. O cadastro público e a confirmação de e-mail do aluno entraram na 0.2.0 (T08). A 0.3.0 (T09) trocou o `GET /alunos` planejado por `POST /alunos/busca`.
+- **Fora da v0:** a configuração de e-mail e WhatsApp (T42), que exige `/mudanca-contrato`. O cadastro público e a confirmação de e-mail do aluno entraram na 0.2.0 (T08). A 0.3.0 (T09) trocou o `GET /alunos` planejado por `POST /alunos/busca`. A 0.4.0 (T13) definiu a prévia de destinatários e restringiu o filtro às listas de curso, período e termo.
 - **Lint:** `npm run lint:api` (Redocly CLI, em `npm run lint`), configurado em `redocly.yaml` sem telemetria. Duas regras do `recommended` ficam desligadas: `operation-4xx-response` (`/health` e `/auth/logout` não têm 4xx) e `no-server-example.com` (o servidor é local, ADR 0005).
 - **Divergência com o backend:** `backend/test/contrato-openapi.test.ts`, sem banco, com repositórios em memória. Ele confere que as rotas registradas no Fastify são exatamente as operações `implementado` do spec e valida as respostas reais (sucesso e erros, inclusive 415, 429 e 500) contra o schema com Ajv (JSON Schema 2020-12). Toda operação implementada precisa ser exercitada, e as não públicas têm de dar 401 sem cookie. O teste não confere os limites de entrada (tamanhos e faixas), que dependem de revisão.
 - **Tipos no front (critério 1):** `npm run gerar:api -w frontend` roda o `openapi-typescript` e gera `frontend/src/api/schema.gerado.ts`, versionado e fora do ESLint e do Prettier. O CI regenera e falha se houver diff. `frontend/src/api/tipos.ts` expõe aliases, e `frontend/src/api/cliente.ts` cria o cliente `openapi-fetch` (base `/api`), em que caminho, parâmetros e corpos fora do contrato não compilam (`tipos.test.ts`, com `@ts-expect-error`).
@@ -219,7 +218,7 @@ Camadas: `rotas/alunos.ts` (Zod) → `AlunoService` → `AlunoRepository` (Prism
 | Por que POST | O RA e o nome buscados são dados pessoais. O log da API já corta a query, mas um proxy (T34) gravaria a URL inteira por padrão |
 | Quem aparece | Só aluno ativo, com o e-mail confirmado. A visão do admin, com inativos, fica para a T35 |
 | Quem acessa | Docente e admin com sessão. O `app.autenticar` vai só nesta rota, porque as outras de `rotas/alunos.ts` são públicas |
-| `filtro` | A forma por turma do comunicado: E entre campos, OU dentro do campo. `null`, ausente ou vazio não filtra |
+| `filtro` | A forma por turma do comunicado, com as mesmas listas (T13): E entre campos, OU dentro do campo. `null`, ausente ou vazio não filtra |
 | `busca` | Trim, até 120 caracteres. Sem diferença de acento e caixa. **Cada palavra** precisa aparecer no nome **ou** no RA: "gabriel santos" acha "Gabriel da Silva Santos". Vazia ou `null` não busca. Combina com o filtro por E |
 | Caracteres de controle | Em `busca` ou no `filtro`, 400: um `\0` daria 500 no banco |
 | Ordem | Nome normalizado, depois `id` |
@@ -227,10 +226,32 @@ Camadas: `rotas/alunos.ts` (Zod) → `AlunoService` → `AlunoRepository` (Prism
 | Saída | `200 { itens, pagina, por_pagina, total }`; cada item tem só `id, ra, nome, curso, turma, periodo, termo` |
 | Códigos | 200, 400, 401 |
 
-- **`condicaoAlunosAtivos(filtro)`**, em `aluno-repository.ts`, é a única definição de quem pode receber comunicados. A T13 e a T16 devem usá-la.
+- **`condicaoAlunosAtivos(filtro)`**, em `aluno-repository.ts`, é a única definição de aluno ativo dentro do filtro. A prévia (T13) já a usa, e a T16 a usará por `listarDestinatarios`.
 - **Acentos em SQL:** `normalize(nome, NFD)` e `regexp_replace`, sem a extensão `unaccent` e sem migration. A ordem usa a mesma expressão, porque na imagem alpine um `ORDER BY nome` põe "Álvaro" depois de "Zélia". A busca usa `strpos`, e não `LIKE`: `%` e `_` são texto comum.
 - **Logs sem PII:** a rota não gera evento próprio; só método e URL são logados.
 - **Risco:** todo docente aprovado vê nome, RA e turma dos alunos ativos (R23).
+
+### Destinatários (T13)
+
+Camadas: `rotas/destinatarios.ts` (Zod) → `DestinatarioService` → `CanalRepository` e `AlunoRepository` (Prisma). A `/mudanca-contrato` da T13 alterou só o `openapi.yaml` (0.4.0).
+
+`POST /destinatarios/previa`, para docente e admin com sessão, recebe `{ filtro_destinatarios, canais }` e devolve `200 { total, por_canal }`. Não altera nada e não devolve dado de aluno. Códigos: 200, 400, 401 e 422.
+
+| Ponto | Decisão |
+|---|---|
+| `total` | Alunos **distintos** que receberiam ao menos uma mensagem |
+| `por_canal` | Mensagens por canal, só com os canais pedidos, inclusive 0. A soma será o `total_envios` do disparo (T16), se nada mudar até lá |
+| Quem entra | Aluno ativo, com o e-mail confirmado, dentro do filtro e com contato válido em ao menos um canal pedido |
+| Contato válido | `email`: formato válido, até 254 caracteres. `whatsapp`: celular brasileiro em E.164 |
+| `filtro_destinatarios` | Obrigatório: esquecê-lo dá 400, nunca "todos". `null`, `{}` ou só listas vazias são todos os alunos ativos |
+| `ids_alunos` | Ids inexistentes, inativos ou não confirmados são ignorados, sem erro |
+| `canais` | Ao menos um. Canal inativo ou ausente da tabela dá `422 canal_indisponivel` |
+
+- **Mesma resolução na prévia e no disparo.** São duas peças, que a T16 deve usar sem reescrever:
+  - `listarDestinatarios(cliente, filtro)`, em `aluno-repository.ts`: a consulta. `cliente` é o Prisma ou a transação do disparo.
+  - `resolverDestinatarios(alunos, canais)`, em `dominio/destinatarios.ts`: função pura que confere os contatos, decide os canais de cada aluno e conta.
+- **Contato:** `contatoValido(canal, contatos)`, em `dominio/contato.ts`, tem uma regra por canal; canal novo sem regra não compila. O cadastro (T08) e o `EmailCanal` (T15) importam dali os mesmos formatos.
+- **Logs sem PII:** a rota não gera evento próprio; só método e URL são logados.
 
 ### Comunicados (T12)
 
@@ -248,7 +269,7 @@ Camadas: `rotas/comunicados.ts` (Zod) → `ComunicadoService` → `ComunicadoRep
 - **Textos:** `titulo` até 200 caracteres, `conteudo` até 10.000 e `prompt_original` até 600 (limite da tela 03). Os textos passam por trim, e string vazia vira `null`. `titulo` e `conteudo` são opcionais no rascunho e exigidos no disparo (T16). `prompt_original` é o texto do docente que o `/gerar` (T22) envia ao LLM; a T12 só o armazena.
 - **`canais`:** lista de `canais.nome` (`email`, `whatsapp`), sem repetição. Vazia no rascunho é aceita. Nome desconhecido dá 400; canal ausente da tabela `canais` ou inativo dá 422.
 - **`filtro_destinatarios`:** uma de duas formas, com objetos estritos (misturar as duas dá 400):
-  - por turma: `{ curso?, periodo?, turma?, termo? }`, cada um uma lista de até 50 textos (até 120 caracteres em `curso` e até 20 nos demais). Os campos se combinam com E e os valores de um campo com OU;
+  - por turma: `{ curso?, periodo?, turma?, termo? }`, cada um uma lista de até 50 valores. `curso`, `periodo` e `termo` só aceitam os valores de `CURSOS`, `PERIODOS` e `TERMOS` (T13); `turma` é texto livre, de até 20 caracteres, sem caracteres de controle. Os campos se combinam com E e os valores de um campo com OU;
   - aluno individual: `{ ids_alunos: [1, 2] }`, de 1 a 500 ids e só ids, sem outro dado do aluno. `ids_alunos: []` dá 400, para não virar "todos".
   - `null`, `{}` ou só listas vazias significam **todos os alunos ativos** e são gravados como SQL NULL. Repetições são removidas.
 - **`variaveis`:** `{ prazo?: string }` (1 a 100 caracteres, texto livre). Qualquer outra chave dá 400. `nome_aluno`, `curso` e `termo` vêm do cadastro do aluno na renderização. `{}` é gravado como NULL. A validação dos placeholders dentro dos textos fica para a T14; a whitelist está em `PLACEHOLDERS` (`backend/src/dominio/valores.ts`).
@@ -257,7 +278,7 @@ Camadas: `rotas/comunicados.ts` (Zod) → `ComunicadoService` → `ComunicadoRep
 - **Erros:** `400 requisicao_invalida` genérico (sem detalhar o campo), `401 nao_autenticado` (T06), `404 { "erro": "nao_encontrado" }`, `409 { "erro": "comunicado_nao_editavel" }`, `422 { "erro": "canal_indisponivel" }`. Os jsonb são revalidados na leitura; dado corrompido vira 500 genérico.
 - **Logs sem PII:** título, conteúdo, prompt e variáveis não são logados; só método e URL.
 - **Para a T16:** exigir `titulo`, `conteudo` e ao menos um canal; checar de novo se os canais seguem ativos (o admin pode desativar um canal depois de gravado no rascunho); tirar o comunicado de `rascunho` com um `updateMany` condicionado a `status = 'rascunho'`. A partir daí, a T12 responde 409 sem mudança.
-- **Para a T13:** as listas de curso, período e termo foram definidas na T08 (`CURSOS`, `PERIODOS` e `TERMOS`, em `backend/src/dominio/valores.ts`), e o seed já as usa. O filtro ainda aceita qualquer texto; a T13 aplica as listas a `FiltroTurma` e `esquemaFiltroTurma`, mudança já aprovada na `/mudanca-contrato` da T08. Como o filtro é revalidado na leitura, um rascunho antigo com valor fora da lista (ex.: `Noite`) passaria a dar 500: a T13 precisa tratar isso.
+- **Filtro estrito ao gravar, tolerante ao ler (T13):** `esquemaFiltro` valida o que chega pela API (POST, PATCH, prévia e busca), e `esquemaFiltroGravado` valida o que sai do banco, com texto livre. Assim, se uma lista mudar, um comunicado antigo continua abrindo em vez de dar 500. O valor antigo (ex.: `Noite`) é devolvido como está, não casa com nenhum aluno e dá 400 se for enviado de novo. **Nunca o descarte na leitura nem na tela (T25):** `{ periodo: ['Noite'] }` viraria `{}`, que são todos os alunos.
 
 ### Renderizador (T14)
 
@@ -448,7 +469,7 @@ O ER não define estes pontos. Eles foram fixados no `backend/prisma/schema.pris
 | `alunos.ativo` (T08) | O padrão da coluna é `true`, mas o cadastro público grava `ativo: false` explícito, até a confirmação do e-mail |
 | Seed | Só dados sintéticos: alunos `Aluno Sintético NN`, e-mails `@example.com` (domínio reservado, RFC 2606), RA `SINTnnnn` e telefone nulo, porque não há faixa de telefone reservada (regra 7). Admin em `SEED_ADMIN_EMAIL` e `SEED_ADMIN_SENHA`, com padrão só de desenvolvimento |
 
-**Destinatários:** o filtro aceita curso, período, turma, termo ou aluno individual. Filtro vazio significa todos os alunos ativos, opção que aparece no fluxograma e no painel. A tela sempre mostra a prévia de contagem antes do disparo.
+**Destinatários:** o filtro aceita curso, período, turma, termo ou aluno individual. Filtro vazio significa todos os alunos ativos, opção que aparece no fluxograma e no painel. Só recebe quem confirmou o e-mail e tem contato válido em algum dos canais escolhidos (T13). A tela sempre mostra a prévia de contagem antes do disparo.
 
 **Base acadêmica:** a "consulta à base acadêmica" do fluxograma e a "integração com banco acadêmico" do `mvp tcc.odt` significam a tabela `alunos` local. Não existe integração com sistemas da Fatec.
 

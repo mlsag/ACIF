@@ -1,12 +1,12 @@
 import {
   esquemaCanais,
-  esquemaFiltro,
+  esquemaFiltroGravado,
   esquemaVariaveis,
   normalizarFiltro,
   normalizarVariaveis,
   STATUS_EDITAVEIS,
   type CanaisComunicado,
-  type FiltroDestinatarios,
+  type FiltroGravado,
   type VariaveisComunicado,
 } from '../dominio/comunicado.js';
 import type { CanalRepository } from '../repositories/canal-repository.js';
@@ -25,7 +25,7 @@ export interface ComunicadoDetalhe {
   prompt_original: string | null;
   status: string;
   canais: CanaisComunicado;
-  filtro_destinatarios: FiltroDestinatarios | null;
+  filtro_destinatarios: FiltroGravado | null;
   variaveis: VariaveisComunicado | null;
   data_criacao: Date;
   data_envio: Date | null;
@@ -81,7 +81,7 @@ function paraDetalhe(r: ComunicadoRegistro): ComunicadoDetalhe {
     prompt_original: r.prompt_original,
     status: r.status,
     canais: esquemaCanais.parse(r.canais),
-    filtro_destinatarios: esquemaFiltro.nullable().parse(r.filtro_destinatarios ?? null),
+    filtro_destinatarios: esquemaFiltroGravado.nullable().parse(r.filtro_destinatarios ?? null),
     variaveis: esquemaVariaveis.nullable().parse(r.variaveis ?? null),
     data_criacao: r.data_criacao,
     data_envio: r.data_envio,

@@ -102,6 +102,19 @@ export const handlers = [
     return response(200).json({ itens, pagina: 1, por_pagina: 20, total: itens.length });
   }),
 
+  // Não aplica o filtro: conta todos os alunos do mock, que têm e-mail e não têm telefone.
+  http.post('/destinatarios/previa', async ({ request, response }) => {
+    const { canais } = await request.json();
+    const email = canais.includes('email') ? ALUNOS_MOCK.length : 0;
+    return response(200).json({
+      total: email,
+      por_canal: {
+        ...(canais.includes('email') && { email }),
+        ...(canais.includes('whatsapp') && { whatsapp: 0 }),
+      },
+    });
+  }),
+
   http.post('/comunicados', async ({ request, response }) => {
     const vazio = {
       ...COMUNICADOS_MOCK[0]!,

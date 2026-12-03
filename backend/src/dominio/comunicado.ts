@@ -2,7 +2,7 @@
 // Ficam no domínio para a T13 (destinatários), a T14 (renderizador) e a T16 (disparo) reaproveitarem.
 
 import { z } from 'zod';
-import { NOMES_CANAIS, type StatusComunicado } from './valores.js';
+import { CURSOS, NOMES_CANAIS, PERIODOS, TERMOS, type StatusComunicado } from './valores.js';
 
 /** Só rascunho pode ser editado ou excluído. A T16 tira o comunicado deste status ao disparar. */
 export const STATUS_EDITAVEIS = ['rascunho'] as const satisfies readonly StatusComunicado[];
@@ -22,15 +22,19 @@ export const esquemaCanais = z
   .refine((lista) => new Set(lista).size === lista.length);
 export type CanaisComunicado = z.infer<typeof esquemaCanais>;
 
-const listaValores = (max: number) =>
-  z.array(z.string().trim().min(1).max(max)).max(MAX_VALORES_FILTRO);
+const texto = (max: number) => z.string().trim().min(1).max(max);
+const lista = <T extends z.ZodType>(valor: T) => z.array(valor).max(MAX_VALORES_FILTRO).optional();
 
-/** Filtro por turma: campos combinados com E; valores dentro de um campo combinados com OU. */
+/**
+ * Filtro por turma: campos combinados com E; valores dentro de um campo combinados com OU. Só
+ * valores das listas únicas; `turma` é livre, sem caracteres de controle nem surrogates soltos, que o
+ * jsonb recusa com erro.
+ */
 export const esquemaFiltroTurma = z.strictObject({
-  curso: listaValores(120).optional(),
-  periodo: listaValores(20).optional(),
-  turma: listaValores(20).optional(),
-  termo: listaValores(20).optional(),
+  curso: lista(z.enum(CURSOS)),
+  periodo: lista(z.enum(PERIODOS)),
+  turma: lista(texto(20).regex(/^[^\p{Cc}\p{Cs}]*$/u)),
+  termo: lista(z.enum(TERMOS)),
 });
 
 /** Aluno individual: só ids. Lista vazia é rejeitada, para não virar "todos os alunos". */
@@ -38,16 +42,41 @@ export const esquemaFiltroAlunos = z.strictObject({
   ids_alunos: z.array(idInt4).min(1).max(MAX_IDS_ALUNOS),
 });
 
-/** Objetos estritos: misturar turma com ids_alunos não casa com nenhuma das formas. */
+/**
+ * Filtro que chega pela API. Objetos estritos: misturar turma com ids_alunos não casa com nenhuma
+ * das formas.
+ */
 export const esquemaFiltro = z.union([esquemaFiltroAlunos, esquemaFiltroTurma]);
 export type FiltroDestinatarios = z.infer<typeof esquemaFiltro>;
+
+const esquemaFiltroTurmaGravado = z.strictObject({
+  curso: lista(texto(120)),
+  periodo: lista(texto(20)),
+  turma: lista(texto(20)),
+  termo: lista(texto(20)),
+});
+
+/**
+ * Filtro lido do banco. Aceita valor que saiu das listas, para um comunicado antigo não dar erro. O
+ * valor é mantido e não casa com ninguém. Nunca o descarte: `{ periodo: ['Noite'] }` viraria `{}`,
+ * que são todos os alunos.
+ */
+export const esquemaFiltroGravado = z.union([esquemaFiltroAlunos, esquemaFiltroTurmaGravado]);
+export type FiltroGravado = z.infer<typeof esquemaFiltroGravado>;
 
 /**
  * Valores por comunicado. Só `prazo`: `nome_aluno`, `curso` e `termo` vêm do cadastro do aluno
  * na renderização (T14). Qualquer outra chave é rejeitada (whitelist).
  */
 export const esquemaVariaveis = z.strictObject({
-  prazo: z.string().trim().min(1).max(100).optional(),
+  prazo: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    // O jsonb recusa os dois com erro.
+    .refine((v) => v.isWellFormed() && !v.includes('\0'))
+    .optional(),
 });
 export type VariaveisComunicado = z.infer<typeof esquemaVariaveis>;
 
@@ -59,14 +88,12 @@ function semRepetir<T>(lista: readonly T[]): T[] {
  * Forma canônica do filtro: tira campos vazios e repetições. Sem nenhum critério, devolve `null`,
  * que significa todos os alunos ativos.
  */
-export function normalizarFiltro(
-  filtro: FiltroDestinatarios | null | undefined,
-): FiltroDestinatarios | null {
+export function normalizarFiltro(filtro: FiltroGravado | null | undefined): FiltroGravado | null {
   if (!filtro) return null;
   if ('ids_alunos' in filtro) {
     return { ids_alunos: semRepetir(filtro.ids_alunos) };
   }
-  const resultado: z.infer<typeof esquemaFiltroTurma> = {};
+  const resultado: z.infer<typeof esquemaFiltroTurmaGravado> = {};
   for (const campo of ['curso', 'periodo', 'turma', 'termo'] as const) {
     const valores = filtro[campo];
     if (valores && valores.length > 0) resultado[campo] = semRepetir(valores);

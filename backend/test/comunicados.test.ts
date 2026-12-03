@@ -108,7 +108,7 @@ const CORPO_COMPLETO = {
   conteudo: CONTEUDO_MARCADOR,
   prompt_original: 'Avisar sobre a entrega do projeto integrador',
   canais: ['email', 'whatsapp'],
-  filtro_destinatarios: { curso: ['Gestão Empresarial'], periodo: ['Noite'], termo: ['4'] },
+  filtro_destinatarios: { curso: ['Gestão Empresarial'], periodo: ['Noturno'], termo: ['4'] },
   variaveis: { prazo: '20/11/2026' },
 };
 
@@ -288,7 +288,7 @@ describe('API de comunicados (T12)', () => {
       ['prazo que não é texto', { variaveis: { prazo: 20 } }],
       [
         'filtro misturando turma e aluno',
-        { filtro_destinatarios: { curso: ['x'], ids_alunos: [1] } },
+        { filtro_destinatarios: { curso: ['Gestão Empresarial'], ids_alunos: [1] } },
       ],
       ['ids_alunos vazio (não pode virar "todos")', { filtro_destinatarios: { ids_alunos: [] } }],
       [
@@ -297,7 +297,18 @@ describe('API de comunicados (T12)', () => {
       ],
       ['id de aluno inválido', { filtro_destinatarios: { ids_alunos: [0] } }],
       ['campo de filtro desconhecido', { filtro_destinatarios: { email: ['x'] } }],
-      ['valor de filtro vazio', { filtro_destinatarios: { curso: [''] } }],
+      ['valor de filtro vazio', { filtro_destinatarios: { turma: [' '] } }],
+      ['caractere de controle no filtro', { filtro_destinatarios: { turma: ['a\0b'] } }],
+      ['surrogate solto no filtro', { filtro_destinatarios: { turma: ['\ud800'] } }],
+      ['prazo com NUL', { variaveis: { prazo: 'a\0b' } }],
+      ['prazo com surrogate solto', { variaveis: { prazo: '\ud800' } }],
+      ['curso fora da lista', { filtro_destinatarios: { curso: ['Curso Inexistente'] } }],
+      ['período fora da lista', { filtro_destinatarios: { periodo: ['Noite'] } }],
+      [
+        'período fora da lista junto de um válido',
+        { filtro_destinatarios: { periodo: ['Noturno', 'Noite'] } },
+      ],
+      ['termo fora da lista', { filtro_destinatarios: { termo: ['7'] } }],
       ['id_usuario no corpo', { id_usuario: DOCENTE_B.id }],
       ['status no corpo', { status: 'concluido' }],
       ['corpo que não é objeto', ['titulo']],
@@ -374,6 +385,25 @@ describe('API de comunicados (T12)', () => {
         expect(lido.body).toMatchObject({ titulo: TITULO_MARCADOR, status });
       },
     );
+
+    it('filtro antigo com valor fora da lista: lido como está, mas recusado se enviado de novo', async () => {
+      const { id } = (await api(ctx.cookieA).post({ titulo: 'Antigo' })).body as { id: number };
+      const antigo = { periodo: ['Noite'] };
+      ctx.comunicados.gravarFiltro(id, antigo);
+
+      const lido = await api(ctx.cookieA).obter(id);
+      expect(lido.status).toBe(200);
+      expect(lido.body.filtro_destinatarios).toEqual(antigo);
+
+      // Editar outro campo não mexe no filtro: ele nunca vira null, que são todos os alunos.
+      const editado = await api(ctx.cookieA).patch(id, { titulo: 'Novo' });
+      expect(editado.status).toBe(200);
+      expect(editado.body).toMatchObject({ titulo: 'Novo', filtro_destinatarios: antigo });
+      expect(ctx.comunicados.linhas.get(id)?.filtro_destinatarios).toEqual(antigo);
+
+      const reenviado = await api(ctx.cookieA).patch(id, { filtro_destinatarios: antigo });
+      expect(reenviado.status).toBe(400);
+    });
 
     it('jsonb corrompido no banco vira 500 genérico, sem ecoar o conteúdo', async () => {
       const criado = await api(ctx.cookieA).post({});

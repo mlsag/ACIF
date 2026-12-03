@@ -312,13 +312,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Prévia de contagem de destinatários (planejado)
-         * @description Planejado (T13). POST para manter o filtro no corpo, fora da URL. Filtro `null` significa
-         *     todos os alunos ativos. Exclui inativos e alunos sem contato válido.
+         * Prévia de contagem de destinatários
+         * @description Conta quem receberia o comunicado agora, com a mesma resolução do disparo. POST para manter
+         *     o filtro no corpo, fora da URL; nada é alterado.
          *
-         *     Pendente (T13): a semântica exata de `total` (proposta: alunos ativos distintos que casam
-         *     com o filtro) e de `por_canal` (proposta: quantos deles têm contato válido em cada canal
-         *     pedido).
+         *     Só entram alunos ativos, com o e-mail confirmado e com contato válido em ao menos um dos
+         *     canais pedidos: e-mail válido para `email` e celular em E.164 para `whatsapp`. Ids
+         *     inexistentes ou de alunos inativos são ignorados. Filtro `null`, `{}` ou só com listas
+         *     vazias significa todos os alunos ativos. Canal ausente ou inativo dá 422.
          */
         post: operations["previaDestinatarios"];
         delete?: never;
@@ -552,12 +553,16 @@ export interface components {
         ConfirmacaoEmail: {
             token: string;
         };
-        /** @description Campos combinados com E; valores de um campo combinados com OU. Sem critério, vale todos os alunos ativos. */
+        /**
+         * @description Campos combinados com E; valores de um campo combinados com OU. Sem critério, vale todos os
+         *     alunos ativos. `curso`, `periodo` e `termo` só aceitam os valores das listas únicas; `turma`
+         *     é texto livre.
+         */
         FiltroTurma: {
-            curso?: string[];
-            periodo?: string[];
+            curso?: components["schemas"]["Curso"][];
+            periodo?: components["schemas"]["Periodo"][];
             turma?: string[];
-            termo?: string[];
+            termo?: components["schemas"]["Termo"][];
         };
         /** @description Aluno individual, só por id. Lista vazia é rejeitada. */
         FiltroAlunos: {
@@ -565,6 +570,16 @@ export interface components {
         };
         /** @description Uma das duas formas; misturar as duas dá 400. */
         FiltroDestinatarios: components["schemas"]["FiltroAlunos"] | components["schemas"]["FiltroTurma"];
+        /**
+         * @description Como FiltroTurma, mas com texto livre: um comunicado antigo pode ter um valor que saiu das
+         *     listas. Esse valor não casa com nenhum aluno e é recusado (400) se for enviado de novo.
+         */
+        FiltroTurmaGravado: {
+            curso?: string[];
+            periodo?: string[];
+            turma?: string[];
+            termo?: string[];
+        };
         /** @description Só `prazo`; `nome_aluno`, `curso` e `termo` vêm do cadastro do aluno na renderização. */
         Variaveis: {
             prazo?: string;
@@ -591,7 +606,7 @@ export interface components {
             status: components["schemas"]["StatusComunicado"];
             canais: components["schemas"]["NomeCanal"][];
             /** @description Forma canônica (sem campos vazios nem repetições); null significa todos os alunos ativos. */
-            filtro_destinatarios: components["schemas"]["FiltroDestinatarios"] | null;
+            filtro_destinatarios: components["schemas"]["FiltroAlunos"] | components["schemas"]["FiltroTurmaGravado"] | null;
             variaveis: components["schemas"]["Variaveis"] | null;
             /** Format: date-time */
             data_criacao: string;
@@ -641,12 +656,21 @@ export interface components {
             por_pagina: number;
             total: number;
         };
+        /**
+         * @description Objeto estrito. Os dois campos são obrigatórios: esquecer o filtro não pode virar "todos os
+         *     alunos".
+         */
         PedidoPrevia: {
             filtro_destinatarios: components["schemas"]["FiltroDestinatarios"] | null;
             canais: components["schemas"]["NomeCanal"][];
         };
         PreviaDestinatarios: {
+            /** @description Alunos distintos que receberiam ao menos uma mensagem. */
             total: number;
+            /**
+             * @description Mensagens por canal, só com os canais pedidos. A soma é o `total_envios` do disparo, se
+             *     nada mudar até lá.
+             */
             por_canal: {
                 email?: number;
                 whatsapp?: number;
@@ -1611,6 +1635,22 @@ export interface operations {
         };
         requestBody: {
             content: {
+                /**
+                 * @example {
+                 *       "filtro_destinatarios": {
+                 *         "curso": [
+                 *           "Gestão Empresarial"
+                 *         ],
+                 *         "termo": [
+                 *           "4"
+                 *         ]
+                 *       },
+                 *       "canais": [
+                 *         "email",
+                 *         "whatsapp"
+                 *       ]
+                 *     }
+                 */
                 "application/json": components["schemas"]["PedidoPrevia"];
             };
         };
@@ -1621,12 +1661,23 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "total": 3,
+                     *       "por_canal": {
+                     *         "email": 3,
+                     *         "whatsapp": 1
+                     *       }
+                     *     }
+                     */
                     "application/json": components["schemas"]["PreviaDestinatarios"];
                 };
             };
             400: components["responses"]["RequisicaoInvalida"];
             401: components["responses"]["NaoAutenticado"];
+            422: components["responses"]["CanalIndisponivel"];
             500: components["responses"]["ErroInterno"];
+            default: components["responses"]["OutroErroCliente"];
         };
     };
     gerarVersoes: {

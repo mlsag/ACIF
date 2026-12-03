@@ -1,6 +1,6 @@
 import { createTransport } from 'nodemailer';
-import { z } from 'zod';
 import type { ConfigEmail } from '../config.js';
+import { esquemaEmail } from '../dominio/contato.js';
 import type {
   CanalEnvio,
   CodigoErroEnvio,
@@ -9,9 +9,6 @@ import type {
   MensagemRenderizada,
   ResultadoEnvio,
 } from './canal-envio.js';
-
-// Um único endereço: também impede que "a@x, b@y" vire dois destinatários.
-const esquemaDestino = z.string().trim().max(254).pipe(z.email());
 
 /** O que usamos do erro do Nodemailer. `message` e `response` ficam de fora: ecoam o destinatário. */
 interface ErroSmtp {
@@ -124,7 +121,7 @@ export class EmailCanal implements CanalEnvio {
 
   async enviar(d: DestinoAluno, m: MensagemRenderizada): Promise<ResultadoEnvio> {
     try {
-      const destino = esquemaDestino.safeParse(d.email);
+      const destino = esquemaEmail.safeParse(d.email);
       if (!destino.success) {
         return falha('destino_invalido', 'O e-mail do destinatário é inválido.', false);
       }

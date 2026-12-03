@@ -174,7 +174,7 @@ describe.skipIf(!URL_TESTE)('busca de alunos com banco real', () => {
       ['OU dentro do campo', { curso: [GE, MEC] }, ['B1', 'C2', 'C1', 'P1', 'G1']],
       ['E entre campos', { curso: [GE, MEC], periodo: ['Noturno'] }, ['B1', 'C1', 'G1']],
       ['os 4 campos', { curso: [GE, MEC], periodo: ['Noturno'], termo: ['1', '3'] }, ['B1', 'C1']],
-      ['valor que ninguém tem', { periodo: ['Noite'] }, []],
+      ['valor que ninguém tem', { termo: ['6'] }, []],
       ['lista vazia não filtra', { curso: [], termo: ['2'] }, ['A1', 'G1']],
     ])('filtro: %s', async (_caso, filtro, esperado) => {
       expect(await achar(null, filtro)).toEqual(esperado);

@@ -9,10 +9,12 @@ import { registrarAutenticacao } from './plugins/autenticacao.js';
 import { rotasAlunos } from './rotas/alunos.js';
 import { rotasAuth } from './rotas/auth.js';
 import { rotasComunicados } from './rotas/comunicados.js';
+import { rotasDestinatarios } from './rotas/destinatarios.js';
 import { rotasDocentes } from './rotas/docentes.js';
 import type { AlunoService } from './services/aluno-service.js';
 import type { AuthService } from './services/auth-service.js';
 import type { ComunicadoService } from './services/comunicado-service.js';
+import type { DestinatarioService } from './services/destinatario-service.js';
 import type { DocenteService } from './services/docente-service.js';
 
 export interface DependenciasAuth {
@@ -31,6 +33,8 @@ export interface OpcoesApp {
   docentes?: { docenteService: DocenteService };
   /** Cadastro público (T08) e busca (T09) de alunos; só com `auth`, que traz sessão e rate limit. */
   alunos?: { config: ConfigAlunos; alunoService: AlunoService };
+  /** Prévia de destinatários (T13); só é registrada junto com `auth`, que ela exige. */
+  destinatarios?: { destinatarioService: DestinatarioService };
 }
 
 /** URL sem query string: parâmetros de query nunca vão para o log. */
@@ -117,6 +121,13 @@ export function buildApp(opcoes: OpcoesApp = {}): FastifyInstance {
     const alunos = opcoes.alunos;
     if (alunos) {
       app.register(async (instancia) => rotasAlunos(instancia, alunos.config, alunos.alunoService));
+    }
+
+    const destinatarios = opcoes.destinatarios;
+    if (destinatarios) {
+      app.register(async (instancia) =>
+        rotasDestinatarios(instancia, destinatarios.destinatarioService),
+      );
     }
   }
 

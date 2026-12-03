@@ -489,6 +489,7 @@ describe('busca de alunos (T09)', () => {
     ['busca com NUL', { busca: 'a\0b' }],
     ['busca numérica', { busca: 123 }],
     ['filtro com NUL', { filtro: { turma: ['a\0b'] } }],
+    ['período fora da lista no filtro', { filtro: { periodo: ['Noite'] } }],
     ['filtro por ids', { filtro: { ids_alunos: [1] } }],
     ['campo desconhecido no filtro', { filtro: { email: ['x'] } }],
     ['chave extra', { ativo: false }],
