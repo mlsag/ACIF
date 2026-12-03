@@ -104,15 +104,15 @@ openapi.yaml  contrato HTTP da API (T04)
   |---|---|---|
   | `db` | 5432 | `pg_isready` |
   | `api` | 3333 | `GET /health` |
-  | `worker` | sem porta | sem healthcheck; `restart: unless-stopped` |
+  | `worker` | sem porta | sem healthcheck; `restart: unless-stopped`; `stop_grace_period: 30s` (T17). Não recarrega sozinho: após mudar o código, `docker compose restart worker` |
   | `web` | 5173 | `GET /` |
   | `mailpit` (T15) | 8025 (página e API); o SMTP 1025 só existe na rede do compose | `readyz`, da própria imagem; `api` e `worker` não dependem dele |
   | `migrate` (T03) | sem porta | roda uma vez: `prisma generate`, `migrate deploy` e seed (`SEED_AUTO=false` pula o seed); `api` e `worker` esperam ele terminar com sucesso |
 
 - **CI** (`.github/workflows/ci.yml`), sem segredos e com dois jobs:
   - `checks`: lint, typecheck, testes e build, com um serviço PostgreSQL só para os testes de integração (banco `acif_test`, desde a T03). Desde a T04, o lint inclui o do `openapi.yaml` (Redocly), e um passo regenera os tipos da API e falha se `frontend/src/api/schema.gerado.ts` estiver desatualizado.
-  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir; desde a T09, a busca de alunos: 401 sem cookie, RA em minúsculas, nome sem acento, filtro e log da API sem o RA buscado; desde a T13, a prévia de destinatários: 400 sem o campo do filtro, e a contagem de todos e por período; desde a T16, o disparo: 400 sem a revisão, 422 sem título, três pedidos simultâneos e um repetido com o mesmo total, um só conjunto de envios no banco, 409 no PATCH e no DELETE e log sem o texto.
-- As imagens de produção, o backup e a retomada do worker ficam para a T34.
+  - `compose`: sobe o compose e confere o `/health`, a página e o heartbeat do worker; desde a T03, também o `migrate` e as contagens do seed; desde a T06, o login do admin do seed, o `/auth/me` com e sem cookie e o 401 de senha errada; desde a T07, o fluxo do docente: cadastro, 401 enquanto pendente, aprovação pelo admin, login, 403 nas rotas de admin e queda da sessão ao ser bloqueado; desde a T15, um e-mail sintético até o Mailpit; desde a T08, o cadastro de aluno: recusa sem consentimento, inativo no banco, token lido no Mailpit, confirmação, ativo no banco e 409 ao repetir; desde a T09, a busca de alunos: 401 sem cookie, RA em minúsculas, nome sem acento, filtro e log da API sem o RA buscado; desde a T13, a prévia de destinatários: 400 sem o campo do filtro, e a contagem de todos e por período; desde a T16, o disparo: 400 sem a revisão, 422 sem título, três pedidos simultâneos e um repetido com o mesmo total, um só conjunto de envios no banco, 409 no PATCH e no DELETE e log sem o texto; desde a T17, o worker: disparo com o Mailpit parado, erro gravado, worker morto e religado, todos os envios concluídos, um por aluno no Mailpit (captura local, não envio real), encerramento com código 0 e log sem dado pessoal.
+- As imagens de produção e o backup ficam para a T34. A retomada do worker depois de uma queda já existe (T17); na imagem de produção, o comando precisa ser `node dist/worker.js` direto, porque o `npm run` morre no SIGTERM sem esperar o lote.
 
 ### Contrato da API (T04)
 
@@ -306,6 +306,44 @@ O 422 é `{ erro: 'disparo_invalido', mensagem, erros }`, com **todas** as pend�
 - **Tempo:** a transação tem limite de 30 s, e a espera por conexão, de 10 s, porque os padrões do Prisma (5 s e 2 s) são curtos. Um teste dispara para 1.000 alunos sintéticos em 2 canais e exige menos de 10 s.
 - **Logs sem PII:** só no disparo novo, `{ evento: 'comunicado_disparado', id_comunicado, id_usuario, total_envios }`. A lista `erros` nunca é logada, porque pode repetir texto do docente.
 
+### Worker de envio (T17)
+
+Camadas: `worker.ts` (montagem) → `worker-loop.ts` (laço) → `EnvioService` → `EnvioRepository` (Prisma) e `RegistryCanais`. Não mudou nenhum contrato.
+
+| Ponto | Valor |
+|---|---|
+| Lote e concorrência | `WORKER_CONCORRENCIA`, 5 (1 a 20). O lote é do tamanho da concorrência e vai todo em paralelo |
+| Reserva | `SMTP_TIMEOUT_MS` + 60 s (80 s no padrão). Com outro canal, vale o maior teto (T19) |
+| Tentativas | 5 no total |
+| Espera entre tentativas | `WORKER_BACKOFF_MS` (60 s), dobrando: 1, 2, 4 e 8 min. Desiste após cerca de 15 min |
+| Fila vazia | Consulta de novo a cada `WORKER_INTERVALO_MS` (5 s). Com trabalho, emenda um lote no outro |
+
+`lerConfigWorker` valida as três variáveis na subida.
+
+**Cada tick é um lote:**
+
+1. **Reserva** com `FOR UPDATE SKIP LOCKED`, num comando só: soma 1 em `tentativas` e adia `proxima_tentativa`. Dois workers nunca pegam o mesmo envio, e nada fica bloqueado durante a chamada ao provedor. Os prazos usam o relógio do banco.
+2. **Envio** em paralelo. O erro de um não derruba os outros.
+3. **Gravação** de cada resultado. Uma falha só é gravada se `tentativas` ainda for a da reserva, então um worker atrasado não mexe na reserva de outro (o log diz `descartado`). Um aceite vale mesmo com a reserva vencida.
+4. **Conclusão**, num comando à parte, depois das gravações e também na fila vazia: comunicado `enviando` sem pendentes vira `concluido`, **mesmo que tenha falhas**. Quem conta as falhas é a T18.
+
+| Situação | Resultado | `codigo` no log |
+|---|---|---|
+| Aceito pelo provedor | `enviado` (não quer dizer entregue) | nulo |
+| Aluno desativado depois do disparo | `falha`, sem chamar o canal | `aluno_inativo` |
+| Canal sem adapter (o WhatsApp, até a T20) | `falha` | `canal_nao_registrado` |
+| Versão ausente, `variaveis` corrompida ou template inválido | `falha` | `mensagem_nao_montada` |
+| Placeholder sem valor no cadastro | `falha` | `valor_ausente` |
+| `destino_invalido`, `mensagem_invalida` ou `destinatario_recusado`, com `temporario: false` | `falha` na 1ª tentativa | o do canal |
+| Qualquer outra falha do canal, mesmo com `temporario: false`, ou exceção | repete; na 5ª tentativa, `falha` | o do canal, ou `falha_inesperada` |
+
+- **Por que repetir erro definitivo do canal:** senha, remetente e cota valem para o lote inteiro, e o reenvio é N2 (T32). São cerca de 15 minutos para corrigir a configuração e recriar o worker com `docker compose up -d worker` (R21).
+- **`mensagem_erro`** é gravada a cada falha, inclusive nas que serão repetidas, e apagada no sucesso.
+- **Queda:** o envio segue `pendente` e volta quando a reserva vence. A tentativa interrompida conta, mas a reserva não filtra por máximo: uma queda na 5ª não prende o envio. O mesmo vale se a gravação falhar (`erro_gravacao_envio`). Uma queda entre o aceite do provedor e a gravação pode repetir a mensagem (*at-least-once*, R22).
+- **Encerramento (SIGTERM):** para de reservar, espera o lote em curso, desconecta do banco e sai com 0. Um segundo sinal não interrompe. O `stop_grace_period` precisa ser maior que o `SMTP_TIMEOUT_MS`. O compose roda o Node direto, porque o `npm run` encerra na hora e o `tsx watch` mata o processo em 5 s.
+- **Logs sem PII:** `envio_processado { id_envio, id_comunicado, canal, resultado, codigo, tentativa }`, com `resultado` em `enviado`, `nova_tentativa`, `falha` ou `descartado`, e `comunicado_concluido { id_comunicado }`. De um erro inesperado, vão só o nome e o código (`resumirErro`), porque a mensagem do banco pode trazer dado pessoal.
+- **Testes:** `test/envio.test.ts` cobre as regras; `test/db/envio.test.ts`, o banco real, com vários workers, e o próprio processo morto com SIGKILL e encerrado com SIGTERM.
+
 ### Renderizador (T14)
 
 Módulo puro em `backend/src/dominio/renderizador.ts`: sem Prisma, sem rede e sem log. Não há rota nova. O rascunho (T12) continua aceitando qualquer texto; o bloqueio acontece no disparo.
@@ -319,14 +357,14 @@ Módulo puro em `backend/src/dominio/renderizador.ts`: sem Prisma, sem rede e se
   - `renderizar(texto, { aluno, variaveis })`: substitui todas as ocorrências numa passada só (o valor inserido não é lido de novo). Não lança: template inválido ou valor ausente viram `ok:false`. Gera texto puro; escapar HTML é papel do `EmailCanal` (T15), se ele enviar HTML.
 - **Erros sem dado de aluno:** `{ codigo: 'placeholder_desconhecido', placeholder, canal, campo }`, `{ codigo: 'sintaxe_invalida', canal, campo }` e `{ codigo: 'valor_ausente', placeholder, alunos? }`. Nunca trazem nome, id ou outro dado de aluno. Exceção quanto ao texto do docente: em `placeholder_desconhecido`, o campo `placeholder` repete até 40 caracteres (`MAX_NOME_NO_ERRO`) do que estava entre chaves, para o docente achar e corrigir o próprio texto. Não é dado de aluno, mas é texto livre: a T16 devolve esses erros na resposta e **não os loga**.
 - **No disparo:** a T16 chama `validarDisparo` dentro da transação, com os alunos já resolvidos. Com `alunos: []`, a função devolve `ok:true`; quem acusa a falta de destinatários é a T16 (ver "Disparo (T16)").
-- **`variaveis` validada antes:** quem chama passa `variaveis` por `esquemaVariaveis` (Zod, em `backend/src/dominio/comunicado.ts`), como fazem a T12 e a T16; a T17 precisa fazer o mesmo. O renderizador confia no tipo: se `prazo` não for string, o trim lançaria `TypeError`.
-- **Para a T17:** o worker chama `renderizar` por envio. `ok:false` (por exemplo, o cadastro do aluno mudou depois do disparo) vira `falha` naquele envio, sem derrubar o lote.
+- **`variaveis` validada antes:** quem chama passa `variaveis` por `esquemaVariaveis` (Zod, em `backend/src/dominio/comunicado.ts`), como fazem a T12, a T16 e a T17. O renderizador confia no tipo: se `prazo` não for string, o trim lançaria `TypeError`.
+- **No worker:** `renderizar` é chamado por envio. `ok:false` (por exemplo, o cadastro do aluno mudou depois do disparo) vira `falha` naquele envio, sem derrubar o lote (ver "Worker de envio (T17)").
 
 ### CanalEnvio e EmailCanal (T15)
 
-Código em `backend/src/canais/`: a porta (`canal-envio.ts`, com os tipos descritos na seção 5), o `RegistryCanais` e o `EmailCanal`. Não há rota nova. Cada processo monta `new RegistryCanais({ email: new EmailCanal(lerConfigEmail()) })`. A API já o monta na subida, para a confirmação de e-mail do aluno (T08); o worker, por enquanto, só valida a configuração, até a T17.
+Código em `backend/src/canais/`: a porta (`canal-envio.ts`, com os tipos descritos na seção 5), o `RegistryCanais` e o `EmailCanal`. Não há rota nova. Cada processo monta `new RegistryCanais({ email: new EmailCanal(lerConfigEmail()) })`. A API o usa na confirmação de e-mail do aluno (T08), e o worker, nos comunicados (T17).
 
-- **SMTP genérico** com Nodemailer 10.6.2, que já traz os tipos. Trocar de provedor, ou passar a usar os dados do TI da Fatec, é trocar variáveis, sem mudar código ([ADR 0006](adr/0006-remetente-email.md)). Cada envio abre uma conexão, sem pool; se o volume da T17 pedir, o pool entra dentro do `EmailCanal`.
+- **SMTP genérico** com Nodemailer 10.6.2, que já traz os tipos. Trocar de provedor, ou passar a usar os dados do TI da Fatec, é trocar variáveis, sem mudar código ([ADR 0006](adr/0006-remetente-email.md)). Cada envio abre uma conexão, sem pool; se o volume pedir, o pool entra dentro do `EmailCanal`.
 - **Mensagem:** só texto puro, então não há HTML a escapar. Um único destinatário por envio. Caracteres de controle e quebras de linha do assunto viram espaço, para não injetar cabeçalhos. Destino inválido, ou mensagem sem assunto ou corpo, nem chega ao SMTP.
 - **Falhas (critério 2):**
 
@@ -343,9 +381,9 @@ Código em `backend/src/canais/`: a porta (`canal-envio.ts`, com os tipos descri
   | Qualquer outra | `falha_inesperada` | sim |
 
 - **Sem PII nem segredo no erro:** a resposta do servidor SMTP costuma repetir o e-mail do destinatário. Dela só se aproveita o código numérico (ex.: `SMTP 550`).
-- **Tempo:** `SMTP_TIMEOUT_MS` (20 s) é o teto do envio inteiro, com um `AbortSignal`, e vale também para DNS, conexão, saudação e inatividade. Na T17, o adiamento de `proxima_tentativa` na reserva precisa ser maior que esse teto vezes os envios em sequência do lote, senão outro worker repete o envio. Um tempo esgotado depois de o servidor já ter aceitado a mensagem pode gerar duplicata na nova tentativa, dentro do *at-least-once* da seção 7.
+- **Tempo:** `SMTP_TIMEOUT_MS` (20 s) é o teto do envio inteiro, com um `AbortSignal`, e vale também para DNS, conexão, saudação e inatividade. A reserva do worker é esse teto mais 60 s. Um tempo esgotado depois de o servidor já ter aceitado a mensagem pode gerar duplicata na nova tentativa, dentro do *at-least-once* da seção 7.
 - **Registry:** `obter(nome)` lança `CanalNaoRegistradoError` quando não há adapter para o `canais.nome`. Quem chama converte em falha daquele envio, sem derrubar o lote. O `whatsapp` entra na T20.
-- **Ponto para a T17:** uma falha definitiva pode ser do lote inteiro, e não daquele aluno: senha errada (`autenticacao_recusada`), remetente não verificado ou cota esgotada (`recusado_pelo_provedor`). O reenvio de falhas é N2, então o comunicado todo ficaria como falha. Só `destino_invalido`, `mensagem_invalida` e `destinatario_recusado` dizem respeito a um envio específico; a T17 decide o que fazer com os demais. Alguns provedores recusam por cota já no `RCPT TO`, e isso não dá para distinguir. Vale rodar o `email:testar` antes de um disparo real.
+- **Erro do lote inteiro:** senha errada (`autenticacao_recusada`), remetente não verificado ou cota esgotada (`recusado_pelo_provedor`) não são daquele aluno, e o worker os repete mesmo com `temporario: false` (ver "Worker de envio (T17)"). Alguns provedores recusam por cota já no `RCPT TO`, e isso não dá para distinguir. Vale rodar o `email:testar` antes de um disparo real.
 - **Configuração:** `lerConfigEmail` (`backend/src/config.ts`) valida as variáveis na subida e, no erro, cita só o nome delas. O `EmailCanal` recebe a `ConfigEmail` pronta e não lê o ambiente, então a T42 pode montá-la a partir do banco, com o ambiente como padrão.
 
   | Variável | Uso | Vazia |
@@ -528,7 +566,7 @@ type ResultadoEnvio =
 ```
 
 - **`DestinoAluno`** tem só os contatos. Nome, RA e curso não chegam ao canal, porque o texto já vem renderizado.
-- **`enviar` nunca lança.** `mensagem` é um texto do próprio ACIF, sem dado de aluno nem segredo, pronto para `envios.mensagem_erro`. `temporario` diz à T17 se vale tentar de novo.
+- **`enviar` nunca lança.** `mensagem` é um texto do próprio ACIF, sem dado de aluno nem segredo, pronto para `envios.mensagem_erro`. `temporario` diz ao worker (T17) se vale tentar de novo.
 - **`CodigoErroEnvio`:** `destino_invalido`, `mensagem_invalida`, `autenticacao_recusada`, `conexao_insegura`, `provedor_inacessivel`, `tempo_esgotado`, `destinatario_recusado`, `recusado_pelo_provedor` e `falha_inesperada`. Valem para todos os canais.
 
 Um canal novo exige 1 classe, 1 linha no registry e 1 versão de tom.
@@ -624,7 +662,7 @@ sequenceDiagram
 3. grava como `manual` as versões que faltam e congela todas, ao sair de `rascunho`;
 4. cria os envios pendentes.
 
-O worker renderiza localmente com `renderizar(texto, { aluno, variaveis })`, chama `CanalEnvio.enviar()` e grava o status.
+O worker renderiza localmente com `renderizar(texto, { aluno, variaveis })`, chama `CanalEnvio.enviar()` e grava o status. Os números, as falhas e os logs estão em "Worker de envio (T17)".
 
 **Reserva do envio:** o `SKIP LOCKED` fica numa transação curta, que incrementa `tentativas` e adia `proxima_tentativa`. O envio externo acontece fora dessa transação, para não prender a conexão durante a chamada ao provedor. Se o worker cair, o envio volta a ficar disponível quando esse prazo vencer. A consequência é entrega *at-least-once*: uma queda entre o envio e a gravação do status pode repetir uma mensagem.
 
@@ -659,6 +697,7 @@ sequenceDiagram
             C-->>W: ok false
             W->>B: Agenda retry com backoff ou grava falha
         end
+        W->>B: Conclui o comunicado sem pendentes
     end
 ```
 

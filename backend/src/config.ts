@@ -207,3 +207,33 @@ export function lerConfigEmail(env: NodeJS.ProcessEnv = process.env): ConfigEmai
     capturaLocal,
   };
 }
+
+/** Configuração do worker de envio (T17). */
+export interface ConfigWorker {
+  /** Espera entre duas consultas à fila vazia. */
+  intervaloMs: number;
+  /** Envios simultâneos, que também é o tamanho do lote. */
+  concorrencia: number;
+  /** Espera depois da 1ª falha de um envio; dobra a cada nova falha. */
+  backoffMs: number;
+}
+
+const esquemaEnvWorker = z.object({
+  WORKER_INTERVALO_MS: z.coerce.number().int().min(100).max(60_000).default(5000),
+  WORKER_CONCORRENCIA: z.coerce.number().int().min(1).max(20).default(5),
+  WORKER_BACKOFF_MS: z.coerce.number().int().min(100).max(3_600_000).default(60_000),
+});
+
+/** Lê e valida a configuração do worker. Variáveis vazias contam como ausentes. */
+export function lerConfigWorker(env: NodeJS.ProcessEnv = process.env): ConfigWorker {
+  const resultado = esquemaEnvWorker.safeParse(semVazias(env));
+  if (!resultado.success) {
+    throw new Error(`configuração do worker inválida: ${nomesInvalidos(resultado.error)}`);
+  }
+  const dados = resultado.data;
+  return {
+    intervaloMs: dados.WORKER_INTERVALO_MS,
+    concorrencia: dados.WORKER_CONCORRENCIA,
+    backoffMs: dados.WORKER_BACKOFF_MS,
+  };
+}

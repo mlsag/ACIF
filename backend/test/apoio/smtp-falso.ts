@@ -13,6 +13,8 @@ export interface RoteiroSmtp {
   rcpt?: string;
   /** Resposta depois do corpo da mensagem. */
   fimDados?: string;
+  /** Segura a resposta ao fim da mensagem até esta promessa terminar. */
+  reterFimDados?: Promise<void>;
   /** Aceita a conexão e nunca responde. */
   mudo?: boolean;
   /** Responde ao EHLO com uma linha de continuação a cada N ms, sem nunca terminar. */
@@ -72,7 +74,9 @@ export class SmtpFalso {
         if (recebendoDados) {
           recebendoDados = false;
           this.mensagens.push(trecho);
-          responder(this.roteiro.fimDados ?? '250 2.0.0 aceita');
+          const aceitar = () => responder(this.roteiro.fimDados ?? '250 2.0.0 aceita');
+          if (this.roteiro.reterFimDados) void this.roteiro.reterFimDados.then(aceitar);
+          else aceitar();
           continue;
         }
         this.comandos.push(trecho);

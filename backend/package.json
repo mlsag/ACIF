@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "worker:dev": "tsx watch src/worker.ts",
+    "worker:dev": "node --import tsx src/worker.ts",
     "start": "node dist/server.js",
     "worker": "node dist/worker.js",
     "prebuild": "prisma generate",

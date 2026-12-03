@@ -123,11 +123,18 @@ services:
 
   worker:
     <<: *node
-    command: ['npm', 'run', 'worker:dev', '-w', 'backend']
+    # Node direto, sem npm nem `tsx watch`: os dois interrompem o lote em curso ao encerrar (o npm, na
+    # hora; o watch, em 5 s). Por isso não recarrega sozinho: após mudar o código, `restart worker`.
+    working_dir: /app/backend
+    command: ['node', '--import', 'tsx', 'src/worker.ts']
     environment:
       <<: [*db-env, *email-env]
       WORKER_INTERVALO_MS: ${WORKER_INTERVALO_MS:-5000}
+      WORKER_CONCORRENCIA: ${WORKER_CONCORRENCIA:-5}
+      WORKER_BACKOFF_MS: ${WORKER_BACKOFF_MS:-60000}
     restart: unless-stopped
+    # Maior que SMTP_TIMEOUT_MS (20 s): dá tempo de terminar o lote. Aumente junto com ele.
+    stop_grace_period: 30s
     depends_on:
       db:
         condition: service_healthy

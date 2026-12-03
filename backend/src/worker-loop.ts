@@ -1,4 +1,5 @@
-export type Tick = () => Promise<void>;
+/** `true`: há mais trabalho, então o próximo tick roda sem esperar o intervalo. */
+export type Tick = () => Promise<boolean>;
 
 export interface OpcoesWorker {
   intervaloMs: number;
@@ -11,9 +12,8 @@ export interface WorkerEmExecucao {
 }
 
 /**
- * Laço do worker de envio: executa um tick, espera o intervalo e repete.
- * Na T01 o tick só registra um heartbeat; o consumo da tabela `envios` entra depois.
- * `parar()` cancela o próximo tick e espera o tick em curso terminar.
+ * Laço do worker de envio: executa um tick, espera o intervalo (só se ele ficou ocioso ou falhou) e
+ * repete. `parar()` cancela o próximo tick e espera o tick em curso terminar.
  */
 export function iniciarWorker({ intervaloMs, tick, onErro }: OpcoesWorker): WorkerEmExecucao {
   let ativo = true;
@@ -21,10 +21,14 @@ export function iniciarWorker({ intervaloMs, tick, onErro }: OpcoesWorker): Work
   let emCurso: Promise<void> = Promise.resolve();
 
   const executar = (): void => {
+    let espera = intervaloMs;
     emCurso = tick()
+      .then((temMais) => {
+        if (temMais) espera = 0;
+      })
       .catch((erro: unknown) => onErro?.(erro))
       .finally(() => {
-        if (ativo) timer = setTimeout(executar, intervaloMs);
+        if (ativo) timer = setTimeout(executar, espera);
       });
   };
 
@@ -39,8 +43,7 @@ export function iniciarWorker({ intervaloMs, tick, onErro }: OpcoesWorker): Work
   };
 }
 
-export function tickHeartbeat(log: (linha: string) => void = console.log): Tick {
-  return async () => {
-    log(JSON.stringify({ evento: 'heartbeat', processo: 'worker', em: new Date().toISOString() }));
-  };
+/** Sinal de vida dos ticks ociosos. */
+export function registrarHeartbeat(log: (linha: string) => void = console.log): void {
+  log(JSON.stringify({ evento: 'heartbeat', processo: 'worker', em: new Date().toISOString() }));
 }

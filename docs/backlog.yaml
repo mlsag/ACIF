@@ -248,7 +248,7 @@ tasks:
       - "Exclui inativos e alunos sem contato válido"
     status: review
     branch: task/T13-destinatarios
-    pr: null
+    pr: 21
     concluida_em: null
   - id: T14
     marco: M2
@@ -299,8 +299,8 @@ tasks:
     aceite:
       - "Com o provedor fora, a falha é registrada"
       - "Reiniciar o worker não perde envios"
-    status: todo
-    branch: null
+    status: in_progress
+    branch: task/T17-worker
     pr: null
     concluida_em: null
   - id: T18

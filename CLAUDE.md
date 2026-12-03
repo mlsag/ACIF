@@ -98,7 +98,7 @@ Não há Node instalado na máquina: o npm roda dentro do container `node:26-sli
 export DOCKER_CONTEXT=default            # em cada shell (o contexto ativo, desktop-linux, pode estar parado)
 alias dnpm='docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/app -w /app node:26-slim npm'
 
-# Subir e derrubar o ambiente (db, api :3333, worker, web :5173, mailpit :8025; .env é opcional, ver .env.example)
+# Subir e derrubar o ambiente (db, api :3333, worker, web :5173, mailpit :8025; .env é opcional, ver .env.example). O worker não recarrega sozinho: `docker compose restart worker`
 docker compose up -d --build --wait
 docker compose down -v                   # -v apaga o banco local; necessário se ele é anterior à T08 (o seed mudou os períodos)
 docker compose up -d --build --wait -V   # após mudar dependências (recria os volumes de node_modules)

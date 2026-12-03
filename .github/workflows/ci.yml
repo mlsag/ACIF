@@ -53,6 +53,9 @@ jobs:
   compose:
     name: docker compose up
     runs-on: ubuntu-latest
+    env:
+      # Novas tentativas do worker em segundos, e não em minutos (passo da T17)
+      WORKER_BACKOFF_MS: '5000'
     steps:
       - uses: actions/checkout@v7
       - name: Usuário do runner para o serviço migrate
@@ -194,7 +197,7 @@ jobs:
           curl -fsS "${json[@]}" -d '{"filtro_destinatarios":{"periodo":["Matutino"]},"canais":["email"]}' "$url" \
             | jq -e '. == {total: 10, por_canal: {email: 10}}'
       - name: Disparo de ponta a ponta (T16)
-        # Sessão do admin (T06), dono do comunicado. Só cria os envios: quem envia é o worker (T17).
+        # Sessão do admin (T06), dono do comunicado. Só confere a criação dos envios; o envio é o passo da T17.
         run: |
           url=http://127.0.0.1:3333/comunicados
           json=(-H 'Content-Type: application/json' -b "$RUNNER_TEMP/cookies.txt")
@@ -224,6 +227,44 @@ jobs:
           echo "excluir depois do disparo: $excluir"; test "$excluir" = "409"
           test "$(docker compose logs api | grep -c comunicado_disparado)" = "1"
           test "$(docker compose logs api | grep -c MarcadorT16)" = "0"
+      - name: Worker de ponta a ponta, com o SMTP fora e uma queda (T17)
+        # O Mailpit só captura: não é envio real. Ele perde o histórico ao parar, então, no fim, só tem as
+        # mensagens deste passo. Um envio reservado na hora da queda volta à fila em até 80 s.
+        run: |
+          url=http://127.0.0.1:3333/comunicados
+          json=(-H 'Content-Type: application/json' -b "$RUNNER_TEMP/cookies.txt")
+          sql() { docker compose exec -T db psql -U acif -d acif -tAc "$1"; }
+          esperar() {
+            for _ in $(seq 1 90); do
+              if [ "$(sql "$1")" = "$2" ]; then return 0; fi
+              sleep 2
+            done
+            echo "não chegou a '$2': $1"; return 1
+          }
+          esperar "select count(*) from comunicados where status = 'enviando'" 0
+          echo "disparo da T16: $(sql "select status, count(*) from envios group by status")"
+          docker compose stop mailpit
+          id=$(curl -fsS "${json[@]}" "$url" \
+            -d '{"titulo":"MarcadorT17","conteudo":"MarcadorT17 para {nome_aluno}","canais":["email"]}' | jq -r .id)
+          curl -fsS "${json[@]}" -d '{"revisado":true}' "$url/$id/disparar" | jq -e '. == {total_envios: 21}'
+          esperar "select count(*) > 0 from envios where id_comunicado = $id and mensagem_erro is not null" t
+          sql "select distinct status, mensagem_erro from envios where id_comunicado = $id"
+          docker compose kill worker
+          docker compose up -d --no-deps worker
+          docker compose up -d --no-deps --wait mailpit
+          esperar "select status from comunicados where id = $id" concluido
+          envios=$(sql "select count(*) filter (where status = 'enviado'), count(*), max(tentativas) > 1
+            from envios where id_comunicado = $id")
+          echo "enviados|total|houve nova tentativa: $envios"; test "$envios" = "21|21|t"
+          curl -fsS 'http://127.0.0.1:8025/api/v1/messages?limit=100' | jq -e '.total == 21
+            and all(.messages[]; .Subject == "MarcadorT17")
+            and ([.messages[].To[0].Address] | unique | length) == 21'
+          docker compose stop worker
+          test "$(docker compose ps -a worker --format '{{.ExitCode}}')" = "0"
+          docker compose logs worker | grep -q worker_encerrado
+          test "$(docker compose logs worker | grep -c '"evento":"comunicado_concluido"')" = "2"
+          test "$(docker compose logs worker | grep -ciE '@|marcador|sint[eé]tic')" = "0"
+          docker compose up -d --no-deps worker
       - run: curl -fsS http://127.0.0.1:5173/ | grep -i '<title>ACIF</title>'
       - name: Worker emitiu heartbeat
         run: |
