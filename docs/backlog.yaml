@@ -286,7 +286,7 @@ tasks:
     titulo: "Disparo transacional e idempotente"
     aceite:
       - "Disparar duas vezes não duplica envios"
-    status: in_progress
+    status: review
     branch: task/T16-disparo
     pr: null
     concluida_em: null

@@ -376,6 +376,33 @@ describe.skipIf(!URL_TESTE)('disparo com banco real', () => {
       expect((await disparar(id)).body).toEqual({ total_envios: 5 });
     });
 
+    it('outro usuário recebe o mesmo que um id inexistente, antes e depois do disparo', async () => {
+      const id = await criar();
+      const antes = await estado(id);
+      const deOutro = () => service.disparar(idDono + 1, id);
+      expect(await deOutro()).toEqual({ ok: false, erro: 'nao_encontrado' });
+      expect(await estado(id)).toEqual(antes);
+
+      expect((await disparar(id)).status).toBe(202);
+      expect(await deOutro()).toEqual({ ok: false, erro: 'nao_encontrado' });
+    });
+
+    it('canal inativo no banco dá canal_indisponivel', async () => {
+      const id = await criar();
+      const antes = await estado(id);
+      await prisma.canal.update({ where: { id: idCanal.whatsapp! }, data: { ativo: false } });
+      try {
+        expect(await service.disparar(idDono, id)).toEqual({
+          ok: false,
+          erro: 'disparo_invalido',
+          erros: [{ codigo: 'canal_indisponivel', canal: 'whatsapp' }],
+        });
+      } finally {
+        await prisma.canal.update({ where: { id: idCanal.whatsapp! }, data: { ativo: true } });
+      }
+      expect(await estado(id)).toEqual(antes);
+    });
+
     it('filtro antigo, fora das listas, não casa com ninguém nem vira "todos"', async () => {
       const id = await criar({ filtro_destinatarios: { periodo: ['Noite'] } });
       const resposta = await disparar(id);
